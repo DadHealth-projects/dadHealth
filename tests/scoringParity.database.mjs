@@ -19,3 +19,11 @@ test('Body/Mind/Bond scoring parity, caps, duplicates, isolation and full-week 1
   assert.match(run.stdout, /ALL PASSED/);
   assert.ok((run.stdout.match(/^PASS /gm) ?? []).length >= 30, 'all scoring checks ran');
 });
+
+test('Rolling seven-day scoring, baseline and authenticated access', { skip: !available && 'PGlite not installed (opt-in)' }, () => {
+  const harness = fileURLToPath(new URL('./fixtures/scoring/rolling_matrix.mjs', import.meta.url));
+  const run = spawnSync(process.execPath, [harness], { encoding: 'utf8', env: { ...process.env } });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /ALL PASSED/);
+  assert.ok((run.stdout.match(/^PASS /gm) ?? []).length >= 18, 'all rolling scoring checks ran');
+});
