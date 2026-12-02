@@ -31,7 +31,7 @@ test("admin portal exposes Circle catalogue CRUD with visible request failures",
 test("Circle API accepts Admin-managed descriptions and visibility and never exposes member count writes", async () => {
   const route = await source("src/app/api/admin/[resource]/route.ts");
 
-  assert.match(route, /case "circles": \{[\s\S]*?\.from\("circles"\)[\s\S]*?\.select\("id, name, description, icon, members_count"\)/);
+  assert.match(route, /case "circles": \{[\s\S]*?\.from\("circles"\)[\s\S]*?\.select\("id, name, description, icon, members_count, visibility"\)/);
   assert.match(route, /const allowedKeys = new Set\(requireId \? \["id", "name", "icon", "description", "visibility"\] : \["name", "icon", "description", "visibility"\]\)/);
   assert.match(route, /record\.visibility !== "public" && record\.visibility !== "private"/);
   assert.match(route, /description = typeof record\.description === "string" \? record\.description\.trim\(\) \|\| null : null/);
@@ -61,7 +61,7 @@ test("circle descriptions migrate additively without changing circle access poli
     source("supabase/rls-policies.sql"),
   ]);
 
-  const reviewedPolicy = /alter table public\.circles enable row level security;[\s\S]*?revoke all privileges[\s\S]*?on table public\.circles[\s\S]*?from anon, authenticated;[\s\S]*?grant select[\s\S]*?on table public\.circles[\s\S]*?to anon, authenticated;[\s\S]*?create policy "Anyone can read circles"[\s\S]*?for select[\s\S]*?to anon, authenticated[\s\S]*?using \(true\);/;
+  const reviewedPolicy = /alter table public\.circles enable row level security;[\s\S]*?revoke all privileges[\s\S]*?on table public\.circles[\s\S]*?from anon, authenticated;[\s\S]*?grant select[\s\S]*?on table public\.circles[\s\S]*?to anon, authenticated;[\s\S]*?create policy "Anyone can (?:read circles|browse Circle directory)"[\s\S]*?for select[\s\S]*?to anon, authenticated[\s\S]*?using \(true\);/;
   assert.match(schema, reviewedPolicy);
   assert.match(policies, reviewedPolicy);
   assert.match(migration, /alter table public\.circles\s+add column if not exists description text/);

@@ -27,8 +27,9 @@ test('Recipe Manager exposes current and future weekly scheduling', () => {
   assert.match(admin, /featured-recipe-week-start/);
   assert.match(admin, /Schedule recipe/);
   assert.match(admin, /weekly-recipe/);
-  assert.match(admin, /Week of \{assignment\.week_start\}/);
-  assert.match(admin, /No weekly Cook Together recipes scheduled yet\./);
+  assert.match(admin, /weeklyAssignments\.find\(\(assignment\) => assignment\.week_start === featuredWeekStart\)/);
+  assert.match(admin, /Week of \{selectedWeeklyAssignment\.week_start\}/);
+  assert.match(admin, /No recipe scheduled for this week\./);
 });
 
 test('weekly recipe selector only offers existing Cook Together recipes', () => {
