@@ -1,3 +1,67 @@
+# Current retention/export status - 1 December 2026
+
+## Current implementation
+
+- Legacy EU PostHog project: 162656.
+- Primary EU PostHog project: 145008.
+- Owner-filtered SQL file export capability verified in both projects using synthetic queries.
+- Dual-project export implementation completed and committed locally.
+- Production migration 20261201120000 applied and migration history verified.
+- Production environment configuration checked by the operator.
+- Local TypeScript, export traversal and isolated PostgreSQL tests passed.
+
+## Export coverage and privacy
+
+- Both projects are traversed independently using verified account identities.
+- Cross-account identity conflicts fail closed.
+- Remote records retain their source project ID.
+- Local capture records remain separate because historical capture project provenance is unavailable.
+- Matching UUIDs across projects are not silently merged.
+- Provider failures prevent successful finalization.
+- Previously handed-off artifacts remain immutable.
+- PDF and JSON use the completed export artifact.
+
+## Provider retention
+
+The existing decision to retain legacy project 162656 on the Free plan
+with one-year event retention remains unchanged.
+
+PostHog support confirmed that generated SQL export files are retained
+for seven days. There is no supported API for early deletion of completed
+files. Person/event deletion does not remove these generated files.
+Project-authorized users can access them during their retention period.
+
+Early removal may be requested through provider support but is not guaranteed.
+
+Generated-file retention requires separate approval and accurate privacy
+and account-deletion wording before remote export activation.
+
+## Remaining rollout requirements
+
+- Confirm primary project retention and capture privacy settings.
+- Obtain approval for generated-file retention and disclosure.
+- Deploy the matching backend implementation.
+- Complete live owner-scoped export and deletion acceptance.
+- Enable remote export and delivery only after their respective gates pass.
+- Keep billing analytics disabled pending separate approval.
+- Keep delivery job 32 inactive until delivery activation is approved.
+
+Canonical schema reconciliation is deferred because earlier privacy and
+analytics foundation migrations are missing from schema.sql.
+Versioned migrations remain the deployment source of truth.
+Do not rerun already-applied production migrations.
+
+Synthetic provider capability checks and isolated database tests do not
+constitute full live account export or deletion acceptance.
+
+---
+
+# Historical record - superseded implementation status
+
+The following November 21-26 record is preserved for audit purposes.
+Where it conflicts with the current status above, the current status
+takes precedence. Historical privacy limitations remain relevant.
+
 # Current retention/export status - 26 November 2026
 
 See [analytics closeout](item06-analytics-closeout.md) for current implementation, migrations and acceptance blockers. Owner-filtered SQL-file export is implemented locally behind a durable default-off gate. Provider capability remains unverified. Delivery and job 32 stay paused. User reports mobile activation and ingestion now working after environment corrections; the historical 503 is not treated as a current code defect.
