@@ -39,7 +39,7 @@ test('Community trending migration preserves the RPC contract and enforces top-f
     'and public.is_circle_member(circle.id)',
     'order by\n    engagement.likes_count + engagement.replies_count desc,',
     'limit 4',
-  ]) assert.ok(migration.includes(required), `Missing trending contract: ${required}`);
+  ]) assert.ok(migration.replace(/\r\n/g, "\n").includes(required), `Missing trending contract: ${required}`);
   assert.match(schema, /order by e\.likes_count \+ e\.replies_count desc, e\.created_at desc, e\.id\s+limit 4/);
   for (const scenario of ['anonymous users see no joined Circle trending posts', 'posts rank by likes plus comments, then newest first', 'private Circle post stays hidden from nonmembers', 'posts older than seven days stay outside the trend window', 'ranking leaves all source posts intact']) {
     assert.ok(sqlTests.includes(scenario), `Missing database trend regression: ${scenario}`);
