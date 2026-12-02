@@ -12,18 +12,22 @@ function dateKey(value: string): Date {
   return date;
 }
 
+export const EVENING_REPORT_START = '2026-11-30';
+
 export function reportReleaseForWeek(weekStart: string): ReportRelease {
   const monday = dateKey(weekStart);
   if (monday.getUTCDay() !== 1) throw new Error('Reporting week must start Monday');
   const day = (offset: number) => new Date(monday.getTime() + offset * 86400000).toISOString().slice(0, 10);
-   // Sunday 06:00 Europe/London is outside the UK clock-change window.
+   // Sunday 06:00 or 18:00 Europe/London is outside the UK clock-change window.
   // Resolve GMT/BST from IANA data.
-  const candidate = new Date(`${day(6)}T06:00:00Z`);
+  const releaseHour = weekStart >= EVENING_REPORT_START ? 18 : 6;
+  const hourLabel = String(releaseHour).padStart(2, '0');
+  const candidate = new Date(`${day(6)}T${hourLabel}:00:00Z`);
   const hour = Number(new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Europe/London', hour: '2-digit', hourCycle: 'h23',
   }).format(candidate));
   return { weekStart, weekEndExclusive: day(7),
-    deliveryAt: new Date(candidate.getTime() - (hour - 6) * 3600000).toISOString() };
+    deliveryAt: new Date(candidate.getTime() - (hour - releaseHour) * 3600000).toISOString() };
 }
 
 export function latestReleasedReportWeek(now: Date): ReportRelease {
