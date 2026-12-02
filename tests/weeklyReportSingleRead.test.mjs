@@ -19,7 +19,7 @@ function load(name, dependencies = {}, DateImpl = Date) {
   return exports;
 }
 const calendar = load('weekly-report-calendar');
-const contract = load('weekly-report');
+const contract = load('weekly-report', { './weekly-report-calendar': calendar });
 const { readWeeklyReport, resetWeeklyReportSingleReadProbe } = load('weekly-report-snapshots', {
   './weekly-report-calendar': calendar, './weekly-report': contract,
 });

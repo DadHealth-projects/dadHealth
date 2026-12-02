@@ -46,7 +46,10 @@ function load(name, dependencies = {}) {
   }).outputText, { exports, Date, Intl, require: name => dependencies[name] });
   return exports;
 }
-const calendar = load('weekly-report-calendar'), contract = load('weekly-report');
+const calendar = load('weekly-report-calendar');
+const contract = load('weekly-report', {
+  './weekly-report-calendar': calendar,
+});
 const { readWeeklyReport } = load('weekly-report-snapshots', { './weekly-report-calendar': calendar, './weekly-report': contract });
 
 test('06:00 migration: real capture, immutable retry, stored JSON and Free/Pro API projection', async () => {
@@ -85,14 +88,19 @@ rollback;`);
 });
 
 test('06:00 migration: incompatible immutable snapshots abort without modification', () => {
+  const constraintQuery = "select pg_get_constraintdef(oid) from pg_constraint where conname='weekly_report_release' and conrelid='public.weekly_report_snapshots'::regclass;";
+  const originalConstraint = run(constraintQuery).stdout.trim();
+  assert.ok(originalConstraint);
+
   const result = sql(`begin; ${setup}
+alter table public.weekly_report_snapshots drop constraint weekly_report_release;
 ${insertFixture('18')}
 ${migration.replace(/^begin;$/m, '').replace(/commit;\s*$/, '')}`);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Existing weekly snapshots require release compatibility review/);
   // Failed session rolled back its fixture and all migration statements.
   assert.equal(run(`select count(*) from auth.users where id='${owner}';`).stdout.trim(), '0');
-  assert.match(run("select pg_get_constraintdef(oid) from pg_constraint where conname='weekly_report_release';").stdout, /18:00:00/);
+  assert.equal(run(constraintQuery).stdout.trim(), originalConstraint);
 });
 
 test('06:00 migration: capture diagnostics contain SQLSTATE/constraint only; response stays generic', () => {
