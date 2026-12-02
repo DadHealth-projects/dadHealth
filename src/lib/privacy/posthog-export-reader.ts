@@ -3,19 +3,23 @@ import { PrivacyError } from './auth';
 // Public provider contract: https://posthog.com/docs/data-pipelines/file-download-exports
 // Only organization-enabled HogQL file exports. Never /query/ or project-wide models.
 export type ExportRun = { key: string; id: string; pageSize?: number; files?: string[]; fileIndex?: number; rows?: unknown[][] };
+export type AnalyticsProject = '145008' | '162656';
 type Input = { aliases: string[]; cutoff: string; cursor?: string; limit: number; pass: string };
 const id = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v);
 const quote = (v: string) => `'${v.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 
 export async function readPosthogExportPage(input: Input, saved: ExportRun | undefined,
-  save: (run: ExportRun) => Promise<void>, transport: typeof fetch = fetch) {
+  save: (run: ExportRun) => Promise<void>, transport: typeof fetch = fetch,
+  project: AnalyticsProject = '145008') {
+  if (project !== '145008' && project !== '162656')
+    throw new PrivacyError('analytics_export_configuration_required');
   if (process.env.POSTHOG_OWNER_SQL_EXPORTS_VERIFIED !== 'true') throw new PrivacyError('analytics_export_capability_required');
   if (process.env.ANALYTICS_POSTHOG_API_HOST !== 'https://eu.posthog.com' || process.env.POSTHOG_PROJECT_ID !== '145008'
     || !process.env.POSTHOG_API_KEY) throw new PrivacyError('analytics_export_configuration_required');
   if (!input.aliases.length || input.aliases.some(a => !a || a.length > 512) || input.limit !== 101
     || !Number.isFinite(Date.parse(input.cutoff)) || (input.cursor && !id(input.cursor))) throw new PrivacyError('analytics_export_invalid');
-  const base = 'https://eu.posthog.com/api/projects/145008/file_download_batch_exports/';
-  const key = createHash('sha256').update(JSON.stringify({ project: '145008', input })).digest('hex');
+  const base = `https://eu.posthog.com/api/projects/${project}/file_download_batch_exports/`;
+  const key = createHash('sha256').update(JSON.stringify({ project, input })).digest('hex');
   async function api(path: string, body?: unknown, redirect: RequestRedirect = 'error') {
     const response = await transport(base + path, { method: body ? 'POST' : 'GET', redirect,
       signal: AbortSignal.timeout(8000), headers: { Authorization: `Bearer ${process.env.POSTHOG_API_KEY}`, 'Content-Type': 'application/json' },
