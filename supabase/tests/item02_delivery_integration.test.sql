@@ -42,7 +42,10 @@ select uid,wk,release_at,release_at,jsonb_build_object('version',2,
    'accountTimezone','UTC','scoringModel','integration-fixture'),
  'deliveryAt',release_at,'capturedAt',release_at,'cutoffAt',release_at,
  'pillars','{}'::jsonb,'comparison','{}'::jsonb,'details','{}'::jsonb)
-from actor cross join lateral(select ((wk+6)::timestamp+interval '18 hours') at time zone 'Europe/London' release_at) x;
+from actor cross join lateral(select ((wk+6)::timestamp + case
+  when wk >= date '2026-11-30' then interval '18 hours'
+  else interval '6 hours'
+end) at time zone 'Europe/London' release_at) x;
 
 create temp table first_claim as select public.claim_notification_delivery(uid,'weekly_score',zone,'weekly-report:'||wk) id from actor;
 select pg_temp.assert_true(id is not null,'eligible saved report receives a claim') from first_claim;
