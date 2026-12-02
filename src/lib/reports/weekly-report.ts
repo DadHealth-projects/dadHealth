@@ -1,4 +1,6 @@
 /** Pure contract/projection only. No reads, scheduling, scoring or access resolution. */
+import { reportReleaseForWeek, EVENING_REPORT_START } from './weekly-report-calendar';
+
 export const WEEKLY_REPORT_VERSION = 1 as const;
 export const TREND_FALLBACK = 'Building first 7 day trend' as const;
 export const REPORT_DELIVERY = { weekday: 'Sunday', time: '06:00', timeZone: 'Europe/London' } as const;
@@ -53,7 +55,7 @@ type ComparisonOutput = ComparisonInput | { state: 'unavailable'; reason: 'model
 export interface ReportHeadline {
   version: typeof WEEKLY_REPORT_VERSION;
   period: ReportPeriod;
-  delivery: typeof REPORT_DELIVERY;
+  delivery: Omit<typeof REPORT_DELIVERY, 'time'> & { time: '06:00' | '18:00' };
   deliveryAt: string;
   cutoffAt: string;
   comparison: ComparisonOutput;
@@ -164,15 +166,17 @@ export interface ReportHeadlineV2 extends Omit<ReportHeadline, 'version' | 'comp
 }
 export type WeeklyReportResponseV2 =
   | { access: 'unknown' | 'failed'; report: null }
-  | { access: 'free'; report: ReportHeadlineV2 }
+  | { access: 'free'; report: Pick<ReportHeadlineV2,
+      'version' | 'period' | 'delivery' | 'deliveryAt' |
+      'cutoffAt' | 'capturedAt' | 'totalScore'> }
   | { access: 'pro'; report: ReportHeadlineV2 & { details: WeeklyReportInput['details'] } };
 
-function isLondonRelease(value: string): boolean {
+function isLondonRelease(value: string, weekStart: string): boolean {
   const time = instant(value);
   const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London',
     weekday: 'long', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(time));
   const part = (type: string) => parts.find(p => p.type === type)?.value;
-  return part('weekday') === 'Sunday' && part('hour') === '06' && part('minute') === '00'
+  return part('weekday') === 'Sunday' && part('hour') === (weekStart >= EVENING_REPORT_START ? '18' : '06') && part('minute') === '00'
     && part('second') === '00' && time % 1000 === 0;
 }
 
@@ -204,7 +208,7 @@ function comparisonV2(input: WeeklyReportInputV2, current: ReportPeriod): Compar
   const previousCapture = instant(candidate.previousCapturedAt);
   const previousRelease = instant(candidate.previousDeliveryAt);
   const previousCutoff = instant(candidate.previousComparedThrough);
-  if (!isLondonRelease(candidate.previousDeliveryAt) || previousCapture < previousRelease
+  if (!isLondonRelease(candidate.previousDeliveryAt, previous.weekStart) || previousCapture < previousRelease
     || new Date(previousRelease).toISOString().slice(0, 10)
       !== new Date(Date.parse(`${previous.weekStart}T00:00:00Z`) + 6 * 86400000).toISOString().slice(0, 10)
     || previousCutoff !== Math.min(previousCapture, instant(previous.endsAtExclusive))) {
@@ -265,7 +269,9 @@ export function projectWeeklyReportV2(input: WeeklyReportInputV2, access: Report
   if (input.version !== WEEKLY_REPORT_VERSION_V2) throw new Error('Unsupported report version');
   const current = period(input.period);
   const captured = instant(input.capturedAt);
-  if (!isLondonRelease(input.deliveryAt) || captured < instant(input.deliveryAt)
+  if (!isLondonRelease(input.deliveryAt, current.weekStart)
+    || instant(input.deliveryAt) !== Date.parse(reportReleaseForWeek(current.weekStart).deliveryAt)
+    || captured < instant(input.deliveryAt)
     || instant(input.cutoffAt) !== Math.min(captured, instant(current.endsAtExclusive))
     || instant(input.cutoffAt) <= instant(current.startsAt)) throw new Error('Invalid report observation');
   // The release Sunday's London date must belong to the labelled Monday-Sunday week.
@@ -301,12 +307,20 @@ export function projectWeeklyReportV2(input: WeeklyReportInputV2, access: Report
     return { score, changePoints, trendMessage: insufficientHistory ? TREND_FALLBACK : null };
   };
   const report: ReportHeadlineV2 = { version: WEEKLY_REPORT_VERSION_V2, period: current,
-    delivery: { ...REPORT_DELIVERY }, deliveryAt: input.deliveryAt, cutoffAt: input.cutoffAt,
+    delivery: { ...REPORT_DELIVERY, time: current.weekStart >= EVENING_REPORT_START ? '18:00' : '06:00' }, deliveryAt: input.deliveryAt, cutoffAt: input.cutoffAt,
     capturedAt: input.capturedAt, comparison: compared,
     totalScore: savedOverallScore(input),
     overallChange,
     pillars: { mind: pillar('mind'), body: pillar('body'), bond: pillar('bond') } };
-  if (access === 'free') return { access: 'free', report };
+  if (access === 'free') return { access: 'free', report: {
+    version: report.version,
+    period: report.period,
+    delivery: report.delivery,
+    deliveryAt: report.deliveryAt,
+    cutoffAt: report.cutoffAt,
+    capturedAt: report.capturedAt,
+    totalScore: report.totalScore,
+  } };
   const detail = input.details;
   return { access: 'pro', report: { ...report, details: {
     workouts: measurement(detail.workouts, 'count'), bondSessions: measurement(detail.bondSessions, 'count'),
