@@ -8,7 +8,7 @@
 <body>
 <main>
 <h1>Privacy Notice</h1>
-<p class="meta">Last updated: October 2026 &#183; Version 5.1 &#183; Dad Health Ltd (company number 17407334)</p>
+<p class="meta">Last updated: December 2026 &#183; Version 5.2 &#183; Dad Health Ltd (company number 17407334)</p>
 <p>This Privacy Notice for Dad Health Ltd (‘we’, ‘us’, or ‘our’) describes how and why we might access, collect, store, use, and/or share (‘process’) your personal information when you use our services (‘Services’), including when you:</p>
 <ul>
 <li>Visit our website at <a href="https://dadhealth.co.uk">https://dadhealth.co.uk</a> or any website of ours that links to this Privacy Notice</li>
@@ -22,7 +22,7 @@
 <p><em>This summary provides key points from our Privacy Notice. Use the contents list below to find specific sections.</em></p>
 <p><strong>What personal information do we process?</strong> When you visit, use, or navigate our Services, we may process personal information including account details, mood and wellbeing data, journal entries, activity logs, location data for activity search, and community posts. See Section 1 for full details.</p>
 <p><strong>Do we process sensitive personal information?</strong> Yes. We process special category health data including mood logs, mental wellbeing check-in responses, journal entries and CBT pulse responses under Article 9 UK GDPR with your explicit consent. See Sections 1 and 3 for full details.</p>
-<p><strong>Do we use AI to process your data?</strong> Yes. When you use the Dad Days activity search or meal plan generator, your query and approximate location are sent to Anthropic’s API to generate results. No personally identifiable information beyond your search query and approximate location area is shared. See Section 4 for full details.</p>
+<p><strong>Do we use AI to process your data?</strong> Yes. When you request AI suggestions for Dad Days, workouts or meals, relevant search preferences are sent to Anthropic through our hosted service. Dad Days uses an approximate location area. See Section 4 for full details.</p>
 <p><strong>Do we share personal information?</strong> We share data with service providers necessary to operate the app. We do not sell your data. See Section 4 for a full list of processors.</p>
 <p><strong>How do we keep your information safe?</strong> We use Supabase with Row Level Security, encrypted connections and appropriate technical measures. See Section 7.</p>
 <p><strong>What are your rights?</strong> You have rights to access, rectify, erase, port and restrict processing of your data. See Section 9.</p>
@@ -64,7 +64,7 @@
 <li>Sleep logs (hours, quality rating, date)</li>
 <li>Mental health activity logs (for example therapy, mindfulness or social connection)</li>
 <li>Dad Health Score components (calculated from the above data points)</li>
-<li>Custody pattern (daily / most days / 50–50 / weekends / varies)</li>
+<li>Custody pattern and child age bands you choose to personalise relevant activities. You can select “No children yet”. This setup does not require a child account or date of birth.</li>
 <li>Remote bonding activity logs on non-contact days</li>
 </ul>
 <p>This data is processed under Article 9(2)(a) UK GDPR — explicit consent. You may withdraw consent at any time by deleting your account or contacting <a href="mailto:hello@dadhealth.co.uk">hello@dadhealth.co.uk</a>. Withdrawal does not affect the lawfulness of processing before withdrawal.</p>
@@ -80,8 +80,8 @@
 <h3>Location data</h3>
 <p>When you use the Dad Days activity search feature, we request access to your device location or postcode to find nearby activities. We process location data as follows:</p>
 <ul>
-<li>Raw GPS coordinates are converted to an approximate area on our server and never stored in identifiable form</li>
-<li>Only the postcode district (e.g. SK9, not SK9 5EY) may be retained for analytics purposes</li>
+<li>For AI activity suggestions, our server reduces location detail to a postcode district or rounded coordinates before sending it to Anthropic</li>
+<li>Dad Days location information is not included in optional usage analytics</li>
 <li>Location data is sent to Anthropic’s API to generate activity results and to Google Maps Platform for mapping functionality</li>
 <li>You may decline location permission and enter a postcode manually instead</li>
 </ul>
@@ -89,7 +89,7 @@
 <p>When you use the community feed and Dad Circles features:</p>
 <ul>
 <li>Post content, tags and timestamps are stored in our database</li>
-<li>Anonymous posts: if you choose to post anonymously, your post will appear without your name to other users. However, a user identifier is retained by Dad Health for moderation, safety and legal compliance purposes and will never be exposed publicly</li>
+<li>Anonymous posts: if you choose to post anonymously, your post will appear without your name to other users. However, a user identifier is retained by Dad Health for moderation, safety, reporting, blocking, account deletion and legal compliance and is not displayed publicly</li>
 <li>Circle membership (which Dad Circles you have joined)</li>
 <li>Respect (likes) and comment interactions</li>
 </ul>
@@ -101,9 +101,15 @@
 <li>Is not shared with or accessible to other users</li>
 </ul>
 <h3>Wearable device data</h3>
-<p>With your explicit permission, we may sync with Apple HealthKit (iOS) or Google Health Connect (Android) to receive steps, sleep data, heart rate and workout information. This is covered by a separate consent flow.</p>
+<p>Where supported, you may choose to connect Apple Health or Health Connect and grant permission to read supported health data. Connecting a health service is optional.</p>
 <h3>Payment data</h3>
 <p>Payments made on our website or in the app are handled by Stripe. If you subscribe through the Apple App Store or Google Play, payment is handled by Apple or Google under their own terms and privacy policies, and we receive only your subscription status and purchase receipt, not your card details. We collect only the minimum data necessary to set up a subscription or free trial and take payment. Card numbers and security codes are never processed or stored by us. See Stripe’s privacy policy at <a href="https://stripe.com/privacy">https://stripe.com/privacy</a>.</p>
+<h3>Optional analytics</h3>
+<p>You can choose whether to share basic information about how you use Dad Health. This helps us understand which features are useful and where improvements are needed.</p>
+<p>Information recorded while you are signed in is linked to your account identifier. It does not include your Journal entries, other written content, health measurements, children’s ages or location.</p>
+<p>Where available, subscription analytics have a separate optional consent choice. You can continue using Dad Health without agreeing to optional analytics.</p>
+<p>Turning a choice off stops future collection for that choice and removes information waiting to be sent, although a request already in progress may finish. It does not cancel your subscription or automatically delete information already sent.</p>
+<p>Optional analytics consent is separate from health and wellbeing consent.</p>
 <h3>Push notifications</h3>
 <p>We may request permission to send push notifications via OneSignal. You may withdraw this permission at any time in your device settings.</p>
 <h2>2. How do we process your information?</h2>
@@ -119,14 +125,14 @@
 <li>To manage free trials and subscriptions, including preventing repeat or abusive free-trial sign-ups</li>
 <li>To understand why people cancel, so we can improve the Services</li>
 <li>To send push notifications and service-related emails via OneSignal and Resend</li>
-<li>To track anonymous usage analytics to improve the Services via PostHog</li>
+<li>With your permission, to collect optional usage analytics to improve the Services via PostHog</li>
 <li>To moderate community content and enforce our terms of service</li>
 <li>To respond to your support requests</li>
 <li>To comply with our legal obligations</li>
 <li>To protect the vital interests of users where there is a risk to safety</li>
 </ul>
 <h3>Automated processing — Dad Health Score</h3>
-<p>The Dad Health Score is calculated automatically from your mood logs, sleep logs, workout and activity logs and Bond data using a weighted formula (Mind 35% + Body 35% + Bond 30%). This automated calculation:</p>
+<p>The Dad Health Score is calculated automatically from your mood logs, sleep logs, workout and activity logs and Bond data using your Mind, Body and Bond scores. This automated calculation:</p>
 <ul>
 <li>Does not produce legal or similarly significant effects</li>
 <li>Is purely informational and intended to help you understand your overall wellbeing</li>
@@ -138,8 +144,9 @@
 <p><em><strong>In short:</strong></em><em> We process your personal information on the basis of consent, contract performance, legitimate interests and legal obligations depending on the type of data and purpose.</em></p>
 <p>Under UK GDPR we rely on the following legal bases:</p>
 <p><strong>Explicit consent (Article 6(1)(a) and Article 9(2)(a)):</strong> We rely on your explicit consent to process special category health and wellbeing data including mood logs, journal entries, CBT pulse responses, sleep logs and Bond check-in data. You may withdraw consent at any time by deleting your account or contacting us. Withdrawal does not affect prior processing.</p>
+<p><strong>Optional analytics consent (Article 6(1)(a)):</strong> We rely on your consent for optional usage analytics and, where enabled, separately consented subscription analytics. You may withdraw these choices in Settings.</p>
 <p><strong>Contract performance (Article 6(1)(b)):</strong> We process your account data, payment information and subscription status to fulfil our contractual obligations — providing you with the Dad Health Services you have signed up for.</p>
-<p><strong>Legitimate interests (Article 6(1)(f)):</strong> We process usage analytics data, fraud prevention data (including preventing repeat free-trial sign-ups), cancellation feedback and technical logs on the basis of our legitimate interest in operating and improving a secure, functioning service. We have assessed that these interests are not overridden by your rights and freedoms.</p>
+<p><strong>Legitimate interests (Article 6(1)(f)):</strong> We process fraud prevention data (including preventing repeat free-trial sign-ups), cancellation feedback and technical logs on the basis of our legitimate interest in operating and improving a secure, functioning service. We have assessed that these interests are not overridden by your rights and freedoms.</p>
 <p><strong>Legal obligations (Article 6(1)(c)):</strong> We may process your information where necessary to comply with legal obligations such as responding to lawful requests from regulatory bodies or law enforcement.</p>
 <p><strong>Vital interests (Article 6(1)(d)):</strong> We may process your information where necessary to protect the vital interests of you or another person, including where there is a risk to life or safety.</p>
 <h2>4. When and with whom do we share your personal information?</h2>
@@ -182,26 +189,26 @@
 </tr>
 <tr>
 <td>Anthropic</td>
-<td>AI-powered Dad Days activity search and meal plan generation</td>
-<td>Search query, approximate location area, dietary preferences</td>
+<td>AI-powered Dad Days activity search, workout and meal plan generation</td>
+<td>Relevant activity preferences, approximate location area, workout preferences and dietary requirements</td>
 <td>anthropic.com/privacy</td>
 </tr>
 <tr>
 <td>Vercel</td>
-<td>Web application hosting and deployment</td>
-<td>Technical logs, IP addresses</td>
+<td>Web application hosting, deployment and hosted API processing</td>
+<td>Technical logs, IP addresses and information required to process service requests</td>
 <td>vercel.com/legal/privacy-policy</td>
 </tr>
 <tr>
 <td>OneSignal</td>
 <td>Push notification delivery</td>
-<td>Device token, notification preferences</td>
+<td>Device token, notification routing identifiers and preferences</td>
 <td>onesignal.com/privacy</td>
 </tr>
 <tr>
 <td>PostHog</td>
-<td>Usage analytics and product improvement</td>
-<td>Anonymised usage events, session data</td>
+<td>Optional usage analytics, product improvement and account analytics exports</td>
+<td>Account-linked usage events, identifiers and limited event properties, subject to analytics consent for optional collection</td>
 <td>posthog.com/privacy</td>
 </tr>
 <tr>
@@ -225,7 +232,7 @@
 </tbody>
 </table>
 <h3>4.2 Anonymous community posts</h3>
-<p>While posts you choose to submit anonymously are displayed without your name to other users, a user identifier is retained by Dad Health for moderation, safety and legal compliance purposes. This identifier is never exposed publicly and is only accessed in cases of serious terms of service violations or legal requirements.</p>
+<p>While posts you choose to submit anonymously are displayed without your name to other users, Dad Health retains a user identifier for moderation, safety, reporting, blocking, account deletion and legal compliance. This identifier is not displayed publicly.</p>
 <h3>4.3 Business transfers</h3>
 <p>We may share or transfer your information in connection with any merger, sale of company assets, financing or acquisition of all or part of our business. We will notify you of any such transfer that materially affects your personal information.</p>
 <h3>4.4 Legal requirements</h3>
@@ -235,7 +242,7 @@
 <p>We use cookies and similar tracking technologies to maintain the security of our Services, save your preferences and conduct analytics. Specifically:</p>
 <ul>
 <li><strong>Essential cookies:</strong> required for the app to function (authentication tokens, session management)</li>
-<li><strong>Analytics cookies:</strong> PostHog uses cookies to track anonymised usage events. You will be asked for consent before these are placed.</li>
+<li><strong>Analytics cookies:</strong> Where enabled, analytics cookies help us understand how the website is used. You will be asked for consent before non-essential analytics cookies are placed. Optional mobile app analytics are controlled separately through the app.</li>
 </ul>
 <p>A cookie consent banner is displayed on first visit to dadhealth.co.uk. You may withdraw consent for non-essential cookies at any time through the cookie settings on our website.</p>
 <p>For full details of the cookies we use, please see our Cookie Policy at <a href="https://dadhealth.co.uk/cookies">https://dadhealth.co.uk/cookies</a>.</p>
@@ -293,7 +300,7 @@
 <p><em><strong>In short:</strong></em><em> We use industry-standard technical and organisational measures to protect your data.</em></p>
 <p>We implement the following security measures:</p>
 <ul>
-<li>All data is stored in Supabase with Row Level Security (RLS) enabled — users can only access their own data</li>
+<li>Core account and app data is stored in Supabase, with Row Level Security (RLS) and access controls designed to restrict access to authorised users</li>
 <li>All connections use HTTPS / TLS encryption in transit</li>
 <li>Authentication is handled by Supabase Auth with support for OAuth providers</li>
 <li>Anthropic API key and all sensitive credentials are stored server-side only and never exposed to the client</li>
