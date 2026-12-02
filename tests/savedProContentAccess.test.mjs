@@ -46,12 +46,13 @@ test('manual grants, provider expiry and provider refresh use one canonical enti
   assert.match(resolver, /current_period_end is not null[\s\S]*current_period_end > now\(\)/);
   assert.doesNotMatch(resolver, /profile\.is_pro/);
   assert.match(schema, /new\.manual_pro_grant is distinct from old\.manual_pro_grant/);
-  assert.match(subscriptionStore, /profile\.manual_pro_grant/);
+  assert.match(subscriptionStore, /profile\?\.manual_pro_grant/);
+  assert.match(subscriptionStore, /admin\.rpc\("user_has_pro_access", \{ p_user_id: userId \}\)/);
   assert.match(subscriptionStore, /canonicalProAccess === true/);
   assert.doesNotMatch(subscriptionStore, /legacyStripeAccess|select\("manual_pro_grant, subscription_status/);
   assert.match(stripeSync, /currentPeriodEnd: fields\.current_period_end/);
-  assert.match(stripeWebhook, /stripe\.subscriptions\.retrieve\(eventSubscription\.id\)/);
-  assert.match(stripeWebhook, /current_period_end: new Date\(sub\.current_period_end \* 1000\)\.toISOString\(\)/);
+  assert.match(stripeWebhook, /getStripe\(\)\.subscriptions\.retrieve\(eventSubscription\.id\)/);
+  assert.match(stripeWebhook, /current_period_end:\s*subscriptionPeriodEnd\(sub\)/);
   assert.match(dadDays, /getSubscriptionSummary\(supabaseAdmin, userId\)/);
   assert.doesNotMatch(dadDays, /profileHasProAccess|\.select\('is_pro, subscription_status'\)/);
 });
@@ -63,7 +64,9 @@ test('provider update timestamps are ordered across Apple and Google notificatio
   ]);
   assert.match(migration, /excluded\.last_verified_at >= current_entitlement\.last_verified_at/);
   assert.match(appleNotification, /notification as typeof verified\.notification & \{ signedDate\?: number \}/);
-  assert.match(googleNotification, /envelope\.message\.publishTime/);
+  assert.match(googleNotification, /entitlement\.lastVerifiedAt = verificationStartedAt/);
+  assert.ok(googleNotification.indexOf("const verificationStartedAt") >= 0);
+  assert.ok(googleNotification.indexOf("const verificationStartedAt") < googleNotification.indexOf("await verifyGooglePurchase("));
   const appleVerify = await readFile(new URL('../src/app/api/native-subscriptions/verify/apple/route.ts', import.meta.url), 'utf8');
   assert.match(appleVerify, /existing\?\.status === "grace_period"/);
   assert.match(appleVerify, /existingGraceEnd > Date\.now\(\)/);

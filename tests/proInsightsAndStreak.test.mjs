@@ -26,7 +26,7 @@ test('history view privilege migration closes direct client access and retains s
 test('streak function is retry-safe, date-based, Pro-only for freezes, and unique per week', async () => {
   const migration = await read('supabase/migrations/20260927120000_canonical_pro_insights_and_streak_freeze.sql');
   assert.match(migration, /pg_advisory_xact_lock\(hashtextextended\('streak:' \|\| p_user_id::text, 0\)\)/);
-  assert.match(migration, /p_activity_date <= previous_activity\) then\s+return current_count/);
+  assert.match(migration, /if previous_activity is not null and p_activity_date <= previous_activity then\s+return current_count/);
   assert.match(migration, /gap_days = 2[\s\S]*?user_has_pro_access\(p_user_id\)/);
   assert.match(migration, /primary key \(user_id, week_start\)/);
   assert.match(migration, /on conflict \(user_id, week_start\) do nothing/);
