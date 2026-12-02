@@ -5,8 +5,16 @@ import vm from 'node:vm';
 import ts from 'typescript';
 
 const source = readFileSync(new URL('../src/lib/reports/weekly-report.ts', import.meta.url), 'utf8');
+const reportCalendarDependency = {};
+const calendarSource = readFileSync(new URL('../src/lib/reports/weekly-report-calendar.ts', import.meta.url), 'utf8');
+vm.runInNewContext(ts.transpileModule(calendarSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
+}).outputText, { exports: reportCalendarDependency, Intl, Date });
 const exports = {};
-vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, Intl, Date });
+vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { exports, Intl, Date, require: id => {
+  assert.equal(id, './weekly-report-calendar');
+  return reportCalendarDependency;
+} });
 const { projectWeeklyReport: project, TREND_FALLBACK } = exports;
 const available = value => ({ state: 'available', value });
 function fixture() {
@@ -157,7 +165,7 @@ function fixtureV2() {
   return input;
 }
 
-test('overall change subtracts canonical rounded saved totals for Free and Pro without mutations', () => {
+test('Pro overall change subtracts saved totals while Free exposes only the total', () => {
   const current=fixtureV2();
   const previous={...fixtureV2(),period:{...current.comparison.previousPeriod},
     capturedAt:current.comparison.previousCapturedAt,deliveryAt:current.comparison.previousDeliveryAt,
@@ -165,9 +173,12 @@ test('overall change subtracts canonical rounded saved totals for Free and Pro w
   current.pillars=Object.fromEntries(['mind','body','bond'].map(name=>[name,{score:available(50.6),changePoints:available(0.2)}]));
   previous.pillars=Object.fromEntries(['mind','body','bond'].map(name=>[name,{score:available(50.4),changePoints:{state:'unavailable'}}]));
   const before=JSON.stringify([current,previous]);
-  for(const tier of ['free','pro']) assert.equal(projectV2(current,tier,previous).report.overallChange.value,1);
+  assert.equal(projectV2(current,'pro',previous).report.overallChange.value,1);
+  const free = projectV2(current,'free',previous).report;
+  assert.equal(free.totalScore.value,51);
+  assert.equal(free.overallChange,undefined);
   assert.equal(JSON.stringify([current,previous]),before);
-  assert.equal(projectV2(current,'free').report.overallChange.state,'unavailable');
+  assert.equal(projectV2(current,'pro').report.overallChange.state,'unavailable');
   for(const mutate of [p=>p.period.scoringModel='different',p=>p.capturedAt='2026-11-08T06:00:00.001Z',
     p=>p.totalScore={state:'unavailable'},p=>p.pillars.mind.score={state:'missing'}]) {
     const invalid=structuredClone(previous);mutate(invalid);
@@ -181,9 +192,9 @@ test('identical observations a week apart can compare; a one millisecond differe
   const input=fixtureV2();
   input.capturedAt=input.cutoffAt=input.comparison.currentComparedThrough='2026-11-15T06:01:02.123Z';
   input.comparison.previousCapturedAt=input.comparison.previousComparedThrough='2026-11-08T06:01:02.123Z';
-  assert.equal(projectV2(input,'free').report.comparison.state,'available');
+  assert.equal(projectV2(input,'pro').report.comparison.state,'available');
   input.capturedAt=input.cutoffAt=input.comparison.currentComparedThrough='2026-11-15T06:01:02.124Z';
-  assert.equal(projectV2(input,'free').report.comparison.reason,'observation_mismatch');
+  assert.equal(projectV2(input,'pro').report.comparison.reason,'observation_mismatch');
 });
 
 test('V2 matching observations preserve canonical scores and point deltas', () => {
@@ -199,7 +210,7 @@ test('V2 late capture is honest and mismatched observations suppress changes', (
   const input = fixtureV2();
   input.capturedAt = input.cutoffAt = '2026-11-15T06:00:00.001Z';
   input.comparison.currentComparedThrough = input.cutoffAt;
-  const report = projectV2(input, 'free').report;
+  const report = projectV2(input, 'pro').report;
   assert.equal(report.capturedAt, input.capturedAt);
   assert.equal(report.deliveryAt, '2026-11-15T06:00:00Z');
   assert.equal(report.comparison.reason, 'observation_mismatch');
@@ -210,14 +221,14 @@ test('V2 late capture is honest and mismatched observations suppress changes', (
 test('V2 operational gaps are not labelled first-week history', () => {
   for (const reason of ['snapshot_missing', 'data_unavailable', 'observation_mismatch', 'model_mismatch', 'calendar_mismatch', 'policy_unapproved']) {
     const input = fixtureV2(); input.comparison = { state: 'unavailable', reason };
-    const report = projectV2(input, 'free').report;
+    const report = projectV2(input, 'pro').report;
     assert.equal(report.comparison.reason, reason);
     assert.equal(report.pillars.body.trendMessage, null);
     assert.equal(report.pillars.body.changePoints.state, 'unavailable');
   }
   for (const reason of ['missing_history', 'incomplete_history']) {
     const input = fixtureV2(); input.comparison = { state: 'unavailable', reason };
-    assert.equal(projectV2(input, 'free').report.pillars.body.trendMessage, TREND_FALLBACK);
+    assert.equal(projectV2(input, 'pro').report.pillars.body.trendMessage, TREND_FALLBACK);
   }
 });
 
@@ -235,7 +246,7 @@ test('V2 timezone and model transitions never expose an incompatible delta', () 
 
 test('V2 never approves a partial week versus full week', () => {
   const input = fixtureV2(); input.comparison.policy = 'partial_week_vs_full_week';
-  assert.equal(projectV2(input, 'free').report.comparison.reason, 'observation_mismatch');
+  assert.equal(projectV2(input, 'pro').report.comparison.reason, 'observation_mismatch');
 });
 
 test('V2 keeps overseas preceding week after local Monday and caps activity cutoff', () => {
@@ -257,6 +268,14 @@ test('V2 Free allowlist and unknown entitlement never expose details or injected
   input.period.private = 'SECRET'; input.comparison.private = 'SECRET';
   input.comparison.previousPeriod.private = 'SECRET'; input.pillars.mind.score.private = 'SECRET';
   const report = projectV2(input, 'free');
+  assert.deepEqual(Object.keys(report.report).sort(), [
+    'version', 'period', 'delivery', 'deliveryAt',
+    'cutoffAt', 'capturedAt', 'totalScore'
+  ].sort());
+  assert.equal(report.report.totalScore.state, 'available');
+  for (const key of ['pillars', 'comparison', 'overallChange', 'details']) {
+    assert.equal(report.report[key], undefined);
+  }
   assert.doesNotMatch(JSON.stringify(report), /SECRET|PRIVATE|protectedDates|workouts|bondSessions|checkins|narrative|focus|streak/);
   assert.equal(projectV2(input, 'unknown').report, null);
   assert.equal(projectV2(input, 'failed').report, null);
@@ -317,13 +336,13 @@ for (const [week, previousWeek, delivery, previousDelivery, capture, previousCap
       currentComparedThrough: capture, previousComparedThrough: previousCapture };
     assert.notEqual(Date.parse(capture) - Date.parse(delivery),
       Date.parse(previousCapture) - Date.parse(previousDelivery));
-    const result = projectV2(input, 'free').report;
+    const result = projectV2(input, 'pro').report;
     assert.equal(result.comparison.state, 'available');
     assert.equal(result.pillars.mind.changePoints.value, 3.5);
     // Removing the release-delay guard must not permit different account cutoffs.
     input.cutoffAt = input.capturedAt = new Date(Date.parse(capture) + 1).toISOString();
     input.comparison.currentComparedThrough = input.cutoffAt;
-    assert.equal(projectV2(input, 'free').report.comparison.reason, 'observation_mismatch');
+    assert.equal(projectV2(input, 'pro').report.comparison.reason, 'observation_mismatch');
   });
 }
 
@@ -338,3 +357,87 @@ test('obsolete Sunday 18:00 release is rejected by both contract versions', () =
   v2.comparison = { state: 'unavailable', reason: 'snapshot_missing' };
   assert.throws(() => projectV2(v2, 'pro'), /Invalid report observation/);
 });
+
+test('new evening release preserves historical morning reports', () => {
+  const cases = [
+    ['2026-11-23', '2026-11-29T06:00:00.000Z'],
+    ['2026-11-30', '2026-12-06T18:00:00.000Z'],
+    ['2027-03-22', '2027-03-28T17:00:00.000Z'],
+    ['2027-10-25', '2027-10-31T18:00:00.000Z'],
+  ];
+
+  for (const [week, expected] of cases) {
+    assert.equal(
+      reportCalendarDependency.reportReleaseForWeek(week).deliveryAt,
+      expected
+    );
+  }
+});
+
+test('new Sunday report remains unreleased until 6pm UK', () => {
+  const cases = [
+    ['2026-12-06T06:00:00Z', '2026-11-23'],
+    ['2026-12-06T17:59:59Z', '2026-11-23'],
+    ['2026-12-06T18:00:00Z', '2026-11-30'],
+    ['2027-03-28T16:59:59Z', '2027-03-15'],
+    ['2027-03-28T17:00:00Z', '2027-03-22'],
+  ];
+
+  for (const [at, expected] of cases) {
+    assert.equal(
+      reportCalendarDependency.latestReleasedReportWeek(new Date(at)).weekStart,
+      expected
+    );
+  }
+});
+
+for (const [week, delivery] of [
+  ['2026-11-30', '2026-12-06T18:00:00Z'],
+  ['2027-03-22', '2027-03-28T17:00:00Z'],
+  ['2027-10-25', '2027-10-31T18:00:00Z'],
+]) {
+  test(`V2 accepts evening release: ${week}`, () => {
+    const input = fixtureV2();
+    const end = new Date(
+      Date.parse(`${week}T00:00:00Z`) + 7 * 86400000
+    ).toISOString();
+
+    input.period = {
+      ...input.period,
+      accountTimezone: 'UTC',
+      weekStart: week,
+      weekEndExclusive: end.slice(0, 10),
+      startsAt: `${week}T00:00:00Z`,
+      endsAtExclusive: end
+    };
+
+    input.deliveryAt = delivery;
+    input.capturedAt = delivery;
+    input.cutoffAt = delivery;
+    input.comparison = {
+      state: 'unavailable',
+      reason: 'snapshot_missing'
+    };
+
+    for (const tier of ['free', 'pro']) {
+      const result = projectV2(input, tier).report;
+      assert.equal(result.period.weekStart, week);
+      assert.equal(result.delivery.time, '18:00');
+      assert.equal(result.deliveryAt, delivery);
+    }
+
+    const early = new Date(
+      Date.parse(delivery) - 1
+    ).toISOString();
+
+    input.capturedAt = input.cutoffAt = early;
+    assert.throws(() => projectV2(input, 'pro'));
+
+    const morning = new Date(
+      Date.parse(delivery) - 12 * 3600000
+    ).toISOString();
+
+    input.deliveryAt = input.capturedAt = input.cutoffAt = morning;
+    assert.throws(() => projectV2(input, 'pro'));
+  });
+}

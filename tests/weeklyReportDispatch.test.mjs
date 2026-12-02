@@ -94,7 +94,7 @@ test('latest read is owner scoped and release filtered; exact-week never falls b
   const admin = { rpc: async (name) => name === 'read_weekly_report_rows'
     ? { data: null, error: { code: 'PGRST202' } } : { data: false }, from: () => q };
   const { readWeeklyReport } = load('src/lib/reports/weekly-report-snapshots.ts', {
-    './weekly-report-calendar': calendar, './weekly-report': load('src/lib/reports/weekly-report.ts'),
+    './weekly-report-calendar': calendar, './weekly-report': load('src/lib/reports/weekly-report.ts', { './weekly-report-calendar': calendar }),
   });
   const now = new Date('2026-11-16T12:00:00Z');
   assert.equal((await readWeeklyReport(admin, 'owner', undefined, now)).reason, 'snapshot_missing');
