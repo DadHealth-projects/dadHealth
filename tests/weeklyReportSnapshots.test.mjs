@@ -266,9 +266,29 @@ test('Free saved report exposes only total and skips prior snapshot lookup', asy
   assert.equal(result.result.access,'free');
   assert.equal(result.result.report.totalScore.value,70);
 
-  for (const key of ['comparison','pillars','overallChange','details']) {
-    assert.equal(result.result.report[key],undefined);
-  }
+  const report = JSON.parse(JSON.stringify(result.result.report));
+  const unavailable = {state:'unavailable'};
+
+  assert.deepEqual(report.comparison, {
+    state:'unavailable',
+    reason:'data_unavailable'
+  });
+
+  assert.deepEqual(report.overallChange, unavailable);
+
+  const lockedPillar = {
+    score: unavailable,
+    changePoints: unavailable,
+    trendMessage: null
+  };
+
+  assert.deepEqual(report.pillars, {
+    mind: lockedPillar,
+    body: lockedPillar,
+    bond: lockedPillar
+  });
+
+  assert.equal(report.details, undefined);
 
   assert.deepEqual(reads,[
     {user_id:'owner',reporting_week_start:'2026-11-09'}

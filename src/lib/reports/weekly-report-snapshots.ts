@@ -78,6 +78,30 @@ function projectSnapshot(owner: string, week: string | undefined, requested: Rel
       || Date.parse(input.capturedAt) !== Date.parse(data.captured_at)
       || Date.parse(input.capturedAt) > now.getTime()) throw new Error('Invalid snapshot metadata');
     const projection = projectWeeklyReportV2(input, access ? 'pro' : 'free');
+    if (projection.access === 'free') {
+      // Legacy V2 clients require these fields even for Free reports.
+      // Return placeholders only; never expose saved Pro measurements.
+      const unavailable = { state: 'unavailable' } as const;
+      const lockedPillar = () => ({
+        score: unavailable,
+        changePoints: unavailable,
+        trendMessage: null,
+      });
+      const compatibleReport = {
+        ...projection.report,
+        comparison: { state: 'unavailable', reason: 'data_unavailable' } as const,
+        overallChange: unavailable,
+        pillars: {
+          mind: lockedPillar(),
+          body: lockedPillar(),
+          bond: lockedPillar(),
+        },
+      };
+      return {
+        state: 'available',
+        result: { access: 'free', report: compatibleReport },
+      };
+    }
     if (projection.access !== 'pro') return { state: 'available', result: projection };
     if (projection.report?.comparison.state !== 'available') return { state: 'available', result: projection };
     const previousWeek = projection.report.comparison.previousPeriod.weekStart;
