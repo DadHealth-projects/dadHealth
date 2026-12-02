@@ -78,6 +78,7 @@ function projectSnapshot(owner: string, week: string | undefined, requested: Rel
       || Date.parse(input.capturedAt) !== Date.parse(data.captured_at)
       || Date.parse(input.capturedAt) > now.getTime()) throw new Error('Invalid snapshot metadata');
     const projection = projectWeeklyReportV2(input, access ? 'pro' : 'free');
+    if (projection.access !== 'pro') return { state: 'available', result: projection };
     if (projection.report?.comparison.state !== 'available') return { state: 'available', result: projection };
     const previousWeek = projection.report.comparison.previousPeriod.weekStart;
     return withPrior(owner, input, access, projection, previousWeek, readPrior);
