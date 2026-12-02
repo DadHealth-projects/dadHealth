@@ -208,7 +208,7 @@ const PaywallModal = ({ featureName, onClose, onStartCheckout }: PaywallModalPro
           START {plan === "annual" ? "ANNUAL" : "MONTHLY"} PLAN &rarr;
         </LimeButton>
         <p className="text-[11px] text-muted-foreground text-center mt-2">
-          7-day free trial · Cancel anytime
+          7-day free trial for eligible new subscribers. Payment details required. Your chosen paid subscription begins automatically unless you cancel before the trial ends.
         </p>
 
         <button
