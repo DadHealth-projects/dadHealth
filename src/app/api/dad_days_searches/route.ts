@@ -125,16 +125,39 @@ const ageMap: Record<ChildAge, string> = {
   teen: 'teenager aged 12 and over',
 }
 
+// Only approximate location information may reach the AI provider.
+function approximateSearchLocation(body: Partial<Body>): string | null {
+  if (typeof body.postcode === 'string' && body.postcode.trim()) {
+    const postcode = body.postcode.trim().toUpperCase().replace(/\s+/g, '')
+    const match = postcode.match(/^(GIR|[A-Z]{1,2}[0-9][0-9A-Z]?)([0-9][A-Z]{2})$/)
+
+    if (!match) return null
+
+    return `UK postcode district ${match[1]}`
+  }
+
+  const { latitude, longitude } = body
+
+  if (
+    typeof latitude !== 'number' ||
+    !Number.isFinite(latitude) ||
+    Math.abs(latitude) > 90 ||
+    typeof longitude !== 'number' ||
+    !Number.isFinite(longitude) ||
+    Math.abs(longitude) > 180
+  ) return null
+
+  return `approximate coordinates ${latitude.toFixed(2)}, ${longitude.toFixed(2)}`
+}
+
 function buildPrompt(params: {
-  latitude?: number
-  longitude?: number
-  postcode?: string
+  location: string
   budget: Budget
   radius: number
   childAge: ChildAge
   quickFilters: string[]
 }) {
-  const { latitude, longitude, postcode, budget, radius, childAge, quickFilters } = params
+  const { location, budget, radius, childAge, quickFilters } = params
   const quickFilterCopy: Record<string, string> = {
     '60_minutes': 'activities that fit within about 60 minutes',
     under_20: 'activities costing £20 or less',
@@ -147,7 +170,8 @@ function buildPrompt(params: {
 
   return `
 Find 10 real dad and child activities within ${radius} miles of
-${postcode || `coordinates ${latitude}, ${longitude}`}.
+${location}.
+The search location is approximate. Distances must be treated as estimates.
 
 Budget: ${budgetMap[budget]}.
 Child age: ${ageMap[childAge]}.
@@ -271,12 +295,12 @@ export async function POST(req: NextRequest) {
       return diagnostic.fail('invalid_request', 400)
     }
 
-    const hasCoordinates = typeof body.latitude === 'number' && Number.isFinite(body.latitude) && Math.abs(body.latitude) <= 90 &&
-      typeof body.longitude === 'number' && Number.isFinite(body.longitude) && Math.abs(body.longitude) <= 180
-    const hasPostcode = typeof body.postcode === 'string' && body.postcode.trim().length > 0 && body.postcode.length <= 12
-    if ((!hasCoordinates && !hasPostcode) || (body.radius !== undefined && ![5, 10, 20, 50].includes(body.radius))) {
+    const location = approximateSearchLocation(body)
+
+    if (!location || (body.radius !== undefined && ![5, 10, 20, 50].includes(body.radius))) {
       return diagnostic.fail('invalid_request', 400)
     }
+
     at('authentication')
     const user = await getRequestUser(req)
 
@@ -332,9 +356,7 @@ export async function POST(req: NextRequest) {
     }
 
     const prompt = buildPrompt({
-      latitude: body.latitude,
-      longitude: body.longitude,
-      postcode: body.postcode,
+      location,
       budget,
       radius,
       childAge,
