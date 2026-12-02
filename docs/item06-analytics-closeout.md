@@ -1,3 +1,89 @@
+# Item 06: analytics closeout - 1 December 2026
+
+## Current status
+
+Implementation complete locally. Production database migration installed.
+Production backend deployment and live acceptance remain pending.
+
+### Completed
+
+- Dual-project owner-scoped analytics export.
+- Legacy EU project 162656 and primary EU project 145008.
+- SQL file export capability verified in both projects.
+- Resumable traversal with independent project checkpoints.
+- Cross-account identity validation and private staging.
+- Independent local and remote event provenance.
+- Remote event uniqueness scoped by project and event UUID.
+- Existing handed-off artifacts preserved.
+- TypeScript verification passed.
+- Updated export traversal suite: 17 tests passed.
+- Both isolated PostgreSQL integration scenarios passed.
+- Production migration 20261201120000 applied and history verified.
+- Production environment configuration verified by the operator.
+
+### Implementation commits
+
+- ac72f66: Dual-project provider reader.
+- 05150b1: Resumable dual-project export.
+- ae4ec68: Database staging and privacy safeguards.
+- 5c01093: Export traversal tests.
+- e65752b: Database privacy and provenance tests.
+- f4749ed: Retention and export documentation.
+
+### Production configuration
+
+- POSTHOG_PROJECT_ID=145008
+- ANALYTICS_POSTHOG_API_HOST=https://eu.posthog.com
+- ANALYTICS_POSTHOG_CAPTURE_HOST=https://eu.i.posthog.com
+- POSTHOG_OWNER_SQL_EXPORTS_VERIFIED=true
+- ANALYTICS_INGEST_ENABLED=true
+- ANALYTICS_PRIVACY_ENABLED=true
+- ANALYTICS_DELIVERY_ENABLED=false
+- ANALYTICS_REMOTE_EXPORT_ENABLED=false
+- ANALYTICS_BILLING_COLLECTION_ENABLED=false
+
+The management key has verified SQL export access to both projects.
+Download destinations are restricted to the verified provider host.
+Secrets are intentionally excluded from documentation.
+
+### Remaining acceptance requirements
+
+- Confirm primary project retention and capture privacy settings.
+- Approve seven-day provider-generated export-file retention.
+- Review and publish accurate privacy/deletion disclosures.
+- Deploy the matching backend.
+- Complete authorized live account export and erasure acceptance.
+- Activate remote export and delivery after their respective gates pass.
+- Keep billing analytics disabled until separately accepted.
+
+Provider support confirmed completed SQL export files cannot be deleted
+early through the API. Person/event deletion does not remove these files.
+Project-authorized users can access them until provider expiry.
+Support-assisted early removal is not guaranteed.
+
+### Known limitations
+
+- Unlinked anonymous identities cannot safely be attributed.
+- Historical local capture project provenance is unavailable.
+- Local and remote records remain separate rather than guessing provenance.
+- Provider observation is not transactional snapshot isolation.
+- Synthetic provider checks do not establish live account erasure.
+- Canonical schema reconciliation is deferred; versioned migrations
+  remain the deployment source of truth.
+- Full fresh-schema replay and physical-device acceptance remain pending.
+
+See analytics-retention-export.md for the current retention decision
+and provider limitations.
+
+---
+
+# Historical implementation record
+
+The November 26 record below is retained for audit purposes.
+Its single-project configuration, provider capability status,
+duplicate reconciliation and installation instructions are superseded
+by the current status above.
+
 # Item 06: local analytics implementation — 26 November 2026
 
 Local code and fixture verification only. No production SQL, environment changes, provider operations, email, scheduler activation, deployment, commit or push performed. Keep remote delivery disabled and job 32 inactive. Existing tested mobile consent registration and ingestion were preserved. Item 06 is **not** end-to-end accepted.
