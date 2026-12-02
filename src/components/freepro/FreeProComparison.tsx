@@ -17,7 +17,7 @@ const features = [
   { feature: "Manual Mind, Body and Bond logging", free: "Yes", pro: "Yes" },
   { feature: "Dad Days", free: "3 searches per month", pro: "Unlimited" },
   { feature: "Community", free: "Full access", pro: "Full access" },
-  { feature: "Reports", free: "Weekly scores and headline changes", pro: "Detailed weekly and monthly reports" },
+  { feature: "Reports", free: "Weekly score and locked report preview", pro: "Detailed weekly and monthly reports" },
   { feature: "Streak protection", free: "—", pro: "One freeze per week" },
 ];
 
