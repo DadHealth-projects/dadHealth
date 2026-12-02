@@ -1,11 +1,11 @@
 ﻿import { createHash } from 'node:crypto';
 import { PrivacyError } from './auth';
 import { checkpoint, type Operation, type PrivacyAdmin } from './operations';
-import { readPosthogExportPage, type ExportRun } from './posthog-export-reader';
+import { readPosthogExportPage, type ExportRun, type AnalyticsProject } from './posthog-export-reader';
 
 type Profile = { id: string; distinctIds: string[]; properties: Record<string, unknown> | null; createdAt: unknown; providerProfile: Record<string, unknown> };
 type Event = { id: string; event: string; timestamp: string; distinctId: string; properties: Record<string, unknown> | null };
-type State = { phase: 'profiles' | 'events' | 'verify' | 'verify_profiles' | 'complete'; cutoff: string; startedAt: string;
+type State = { project: AnalyticsProject; completedLegacy?: { count: number; profiles: Profile[]; aliases: string[] }; phase: 'profiles' | 'events' | 'verify' | 'verify_profiles' | 'complete'; cutoff: string; startedAt: string;
   aliases?: string[]; profiles?: Profile[]; cursor?: string; hash?: string; count?: number;
   verifyCursor?: string; verifyHash?: string; verifyCount?: number;
   profileCursor?: string; profileVisited?: string[]; profileRead?: Profile[]; rebuilds?: number; providerRun?: ExportRun };
@@ -13,7 +13,7 @@ type State = { phase: 'profiles' | 'events' | 'verify' | 'verify_profiles' | 'co
 // adapter until an owner-filtered bulk export capability is confirmed. /query/
 // is an interactive API, not a supported bulk-export fallback.
 export type RemoteAnalyticsEventReader = (input: {
-  aliases: string[]; cutoff: string; cursor?: string; limit: number;
+  aliases: string[]; cutoff: string; cursor?: string; limit: number; project: AnalyticsProject;
 }) => Promise<unknown>;
 const uuid = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(s);
 const object = (v: unknown): v is Record<string, unknown> => Boolean(v && typeof v === 'object' && !Array.isArray(v));
@@ -36,21 +36,21 @@ export async function captureRemoteAnalytics(admin: PrivacyAdmin, op: Operation,
   if (!uuid(initial.owner) || initial.owner !== op.user_id || !Number.isSafeInteger(initial.revision))
     throw new PrivacyError('analytics_export_owner_mismatch');
   if (!readEvents && process.env.POSTHOG_OWNER_SQL_EXPORTS_VERIFIED !== 'true') throw new PrivacyError('analytics_export_capability_required');
-  // Both projects contain or may contain retained member data.
-  // Never certify a single-project export as complete.
-  if (!readEvents) throw new PrivacyError('analytics_export_legacy_project_required');
+  // Both projects must complete before export finalization.
+
   let state = initial.state as State, revision: number = initial.revision;
-  if (!state || !Number.isFinite(Date.parse(state.cutoff)) || !Number.isFinite(Date.parse(state.startedAt)))
+  if (!state || !['145008', '162656'].includes(state.project)
+    || !Number.isFinite(Date.parse(state.cutoff)) || !Number.isFinite(Date.parse(state.startedAt)))
     throw new PrivacyError('analytics_export_invalid');
   const host = process.env.ANALYTICS_POSTHOG_API_HOST;
-  const project = process.env.POSTHOG_PROJECT_ID;
+  const configuredProject = process.env.POSTHOG_PROJECT_ID;
   const key = process.env.POSTHOG_API_KEY;
   // Fixed approved project. A token for a different region/project must fail closed.
-  if (host !== 'https://eu.posthog.com' || project !== '145008' || !key)
+  if (host !== 'https://eu.posthog.com' || configuredProject !== '145008' || !key)
     throw new PrivacyError('analytics_export_configuration_required');
-  const base = `${host}/api/projects/${project}`;
+  const base = () => `${host}/api/projects/${state.project}`;
   async function request(path: string, body?: unknown) {
-    const response = await transport(base + path, { method: body ? 'POST' : 'GET', redirect: 'error',
+    const response = await transport(base() + path, { method: body ? 'POST' : 'GET', redirect: 'error',
       signal: AbortSignal.timeout(8000), headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
       ...(body ? { body: JSON.stringify(body) } : {}) });
     if (!response.ok) throw new PrivacyError('analytics_export_provider_unavailable');
@@ -82,8 +82,8 @@ export async function captureRemoteAnalytics(admin: PrivacyAdmin, op: Operation,
       if (page.next === null || page.next === undefined) path = null;
       else {
         if (typeof page.next !== 'string') throw new PrivacyError('analytics_export_pagination_invalid');
-        const next = new URL(page.next, base + '/');
-        if (next.origin !== host || next.pathname !== `/api/projects/${project}/persons/`
+        const next = new URL(page.next, base() + '/');
+        if (next.origin !== host || next.pathname !== `/api/projects/${state.project}/persons/`
           || next.searchParams.get('distinct_id') !== op.user_id || next.username || next.password || next.hash)
           throw new PrivacyError('analytics_export_pagination_invalid');
         path = '/persons/' + next.search;
@@ -95,10 +95,10 @@ export async function captureRemoteAnalytics(admin: PrivacyAdmin, op: Operation,
   }
   async function events(cursor?: string) {
     if (!state.aliases?.length || (cursor && !uuid(cursor))) throw new PrivacyError('analytics_export_invalid');
-    const input = { aliases: state.aliases, cutoff: state.cutoff, cursor, limit: 101 };
+    const input = { aliases: state.aliases, cutoff: state.cutoff, cursor, limit: 101, project: state.project };
     const page = readEvents ? await readEvents(input) : await readPosthogExportPage(
       { ...input, pass: `${state.phase}:${state.rebuilds ?? 0}` }, state.providerRun,
-      run => save({ ...state, providerRun: run }), transport);
+      run => save({ ...state, providerRun: run }), transport, state.project);
     if (page === null) return null;
     if (!object(page) || !Array.isArray(page.results) || page.results.length > 101 || page.error || page.query_status || page.is_cached === true)
       throw new PrivacyError('analytics_export_invalid');
@@ -159,7 +159,25 @@ export async function captureRemoteAnalytics(admin: PrivacyAdmin, op: Operation,
       } else if (verify) await save({ ...state, verifyCursor: cursor, verifyCount: count, verifyHash: digest });
       else await save({ ...state, phase: result.more ? 'events' : 'verify', cursor, count, hash: digest }, result.rows);
     }
-    if (state.phase === 'complete') { await call('finish_account_export_analytics'); return true; }
+    if (state.phase === 'complete') {
+      if (state.project === '162656') {
+        const result = await call(
+          'advance_account_export_analytics_project',
+          { p_revision: revision }
+        );
+        if (result.revision !== revision + 1
+          || result.state?.project !== '145008'
+          || result.state?.phase !== 'profiles'
+          || result.state?.cutoff !== state.cutoff
+          || result.state?.startedAt !== state.startedAt)
+          throw new PrivacyError('analytics_export_conflict');
+        revision = result.revision;
+        state = result.state;
+      } else {
+        await call('finish_account_export_analytics');
+        return true;
+      }
+    }
   }
   await checkpoint(admin, op, { state: 'queued', lease_token: null, lease_until: null,
     attempts: Math.max(0, op.attempts - 1), next_attempt_at: new Date().toISOString() });
