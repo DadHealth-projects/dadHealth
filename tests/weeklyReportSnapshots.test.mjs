@@ -17,7 +17,7 @@ function load(name, dependencies = {}) {
   return exports;
 }
 const calendar = load('weekly-report-calendar');
-const contract = load('weekly-report');
+const contract = load('weekly-report', { './weekly-report-calendar': calendar });
 const { readWeeklyReport } = load('weekly-report-snapshots', {
   './weekly-report-calendar': calendar, './weekly-report': contract,
 });
@@ -34,7 +34,7 @@ test('overall projection reads only the owners compatible prior snapshot and tol
   const before=JSON.stringify([current,previous]);
   for(const mode of ['valid','missing','error','wrong-owner','wrong-week','wrong-capture','throw']) {
     const reads=[];
-    const admin={rpc:async(name)=>name==='read_weekly_report_rows'?notInstalled:({data:false,error:null}),from(){
+    const admin={rpc:async(name)=>name==='read_weekly_report_rows'?notInstalled:({data:true,error:null}),from(){
       const filters={};const query={select(){return query},eq(k,v){filters[k]=v;return query},async maybeSingle(){
         reads.push(filters);const first=reads.length===1,payload=first?current:previous;
         if(!first && mode==='throw')throw Error('private');
@@ -48,7 +48,9 @@ test('overall projection reads only the owners compatible prior snapshot and tol
     assert.equal(result.result.report.overallChange.state,mode==='valid'?'available':'unavailable',mode);
     if(mode==='valid')assert.equal(result.result.report.overallChange.value,10);
     assert.deepEqual(reads,[{user_id:'owner',reporting_week_start:'2026-11-09'},{user_id:'owner',reporting_week_start:'2026-11-02'}]);
-    assert.doesNotMatch(JSON.stringify(result),/PRIVATE|workouts|focus/);
+    assert.equal(result.result.access,'pro');
+    assert.ok(result.result.report.details);
+    assert.doesNotMatch(JSON.stringify(result),/private/);
   }
   assert.equal(JSON.stringify([current,previous]),before);
 });
@@ -229,4 +231,46 @@ test('concurrent generation publishes once and returns the same immutable snapsh
   const [a, b] = await Promise.all([first.done, second.done]);
   assert.deepEqual(JSON.parse(a), JSON.parse(b));
   assert.equal(database(`select count(*) from weekly_report_snapshots where user_id='${owner}' and reporting_week_start='2000-04-10';`), '1');
+});
+
+
+test('Free saved report exposes only total and skips prior snapshot lookup', async () => {
+  const current = snapshot();
+  current.totalScore = {state:'available',value:70};
+  const reads = [];
+  const admin = {
+    rpc: async name => name === 'read_weekly_report_rows'
+      ? notInstalled : {data:false,error:null},
+    from() {
+      const filters = {};
+      const query = {
+        select() { return query; },
+        eq(k,v) { filters[k]=v; return query; },
+        async maybeSingle() {
+          reads.push(filters);
+          return {error:null,data:{
+            user_id:'owner',
+            reporting_week_start:current.period.weekStart,
+            delivery_at:current.deliveryAt,
+            captured_at:current.capturedAt,
+            payload:current
+          }};
+        }
+      };
+      return query;
+    }
+  };
+
+  const result = await readWeeklyReport(admin,'owner','2026-11-09',now);
+  assert.equal(result.state,'available');
+  assert.equal(result.result.access,'free');
+  assert.equal(result.result.report.totalScore.value,70);
+
+  for (const key of ['comparison','pillars','overallChange','details']) {
+    assert.equal(result.result.report[key],undefined);
+  }
+
+  assert.deepEqual(reads,[
+    {user_id:'owner',reporting_week_start:'2026-11-09'}
+  ]);
 });
