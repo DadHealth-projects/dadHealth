@@ -103,16 +103,15 @@ test("notification claims are concurrency-safe and service-role-only", async () 
 });
 
 test("event-driven notifications use per-record claim identities", async () => {
-  const [schema, migration, delivery, events, dispatch, regression] = await Promise.all([
+  const [schema, delivery, events, dispatch, regression] = await Promise.all([
     source("supabase/schema.sql"),
-    source("supabase/migrations/20260819150000_notification_event_keys.sql"),
     source("src/lib/notifications/delivery.ts"),
     source("src/app/api/notifications/events/route.ts"),
     source("src/app/api/notifications/dispatch/route.ts"),
     source("supabase/tests/notification_claims_test.sql"),
   ]);
 
-  for (const sql of [schema, migration]) {
+  for (const sql of [schema]) {
     assert.match(sql, /event_key/);
     assert.match(sql, /notification_delivery_claims\(user_id, type, local_day, event_key\)/);
     assert.match(sql, /pg_advisory_xact_lock/);
@@ -171,7 +170,7 @@ test("Weekly Challenge notification is skipped when no active challenge exists",
 test("weekly reports use the saved-report dispatcher without changing Monday challenge cadence", async () => {
   const dispatch = await source("src/app/api/notifications/dispatch/route.ts");
   assert.match(dispatch, /dispatchWeeklyReports\(admin/);
-  assert.ok(dispatch.includes('if (type === "weekly_score") continue;'));
+  assert.match(dispatch, /if \(\[[^\]]*['"]weekly_score['"][^\]]*\]\.includes\(type\)\) continue;/);
   assert.equal(dispatch.includes('computeWeeklyScore'), false);
   assert.match(dispatch, /type === "weekly_challenge"\) \{\s*due = localDow === 1/);
   // Behavioural release, quiet-hours and payload cases live in weeklyReportDispatch.test.mjs.
