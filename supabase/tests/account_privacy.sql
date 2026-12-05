@@ -46,7 +46,9 @@ begin
  insert into workouts(id,user_id,title,duration_mins,equipment,focus,source,access_level) values(w,u,'fixture workout',10,'none','full_body','ai_generated','pro');
  insert into workout_sessions(user_id,exercise_name,duration_minutes,calories,performed_at) values(u,'fixture exercise',10,20,now());
  insert into workout_completions(user_id,workout_id) values(u,w);
- insert into body_metrics(user_id,metric_type,value,recorded_at) values(u,'steps',100,now());
+ insert into body_metrics(user_id,metric_type,value,recorded_at) values(u,'steps',100,
+    date_trunc('day', now() at time zone 'UTC')
+      at time zone 'UTC');
  insert into bond_logs(user_id,activity_type,quality) values(u,'play',3);
  insert into present_dad_sessions(user_id,ends_at) values(u,now()+interval '10 minutes');
  insert into present_dad_preferences(user_id) values(u) on conflict do nothing;
