@@ -12,7 +12,7 @@ begin
      ('mind_reset_sessions','activity_date,completed_at',quote_literal((wk+6)::text)||','||quote_literal((wk+6)::text||'T12:00Z')),
      ('journal_entries','created_at',quote_literal((wk+6)::text||'T12:00Z')),
      ('workout_sessions','performed_at',quote_literal((wk+6)::text||'T12:00Z')),
-     ('body_metrics','recorded_at,metric_type,value',quote_literal((wk+6)::text||'T12:00Z')||',''steps'',5000'),
+     ('body_metrics','recorded_at,metric_type,value',quote_literal((wk+6)::text||'T00:00Z')||',''steps'',5000'),
      ('bond_logs','created_at,quality',quote_literal((wk+6)::text||'T12:00Z')||',4'),
      ('present_dad_sessions','completed_at,status',quote_literal((wk+6)::text||'T12:00Z')||',''completed'''),
      ('co_parenting_schedules','custody_dates','array['||quote_literal((wk+6)::text)||'::date]')
