@@ -364,5 +364,738 @@ check('Permission fix also works for a second account',
   secondAccount.length === 1 &&
   secondAccount[0].user_id === B);
 
+
+// V4 live view integration.
+// Exercise actual scoring functions and existing permissions.
+
+await as(db, 'postgres');
+
+await db.exec(`
+  create table public.deleted_test_accounts (
+    user_id uuid primary key
+  );
+
+  create function public.privacy_current_account_available()
+  returns boolean language sql stable as $$
+    select auth.uid() is not null
+      and not exists (
+        select 1 from public.deleted_test_accounts
+        where user_id = auth.uid()
+      );
+  $$;
+
+  alter table public.workout_sessions
+    add column if not exists duration_minutes numeric;
+
+  alter table public.sleep_logs
+    add column if not exists source text default 'manual';
+
+  alter table public.body_metrics
+    add column if not exists source text default 'manual';
+
+  update public.user_profile
+    set created_at = '2026-11-01 12:00:00+00';
+`);
+
+const v4Sql = readFileSync(
+  new URL(
+    '../../../supabase/migrations/20261205100000_daily_health_scoring_v4.sql',
+    import.meta.url
+  ),
+  'utf8'
+);
+
+const engineEnd = v4Sql.indexOf(
+  'create or replace function public.get_daily_health_breakdown()'
+);
+
+const activationStart = v4Sql.indexOf(
+  'create table public.daily_health_score_model_config'
+);
+
+const activationEnd = v4Sql.indexOf(
+  '-- Preserve the existing historical calculation exactly.'
+);
+
+if (
+  engineEnd < 0 ||
+  activationStart < engineEnd ||
+  activationEnd < activationStart
+) {
+  throw new Error('V4 migration boundaries missing');
+}
+
+const healthSql = readFileSync(
+  new URL(
+    '../../../supabase/migrations/20261204100000_final_health_integration.sql',
+    import.meta.url
+  ),
+  'utf8'
+);
+
+const movementMatch = healthSql.match(
+  /create\s+(?:or\s+replace\s+)?function\s+public\.calculate_daily_body_movement\s*\([\s\S]*?\bas\s+(\$[a-zA-Z_0-9]*\$)[\s\S]*?\1\s*;/i
+);
+
+if (!movementMatch) {
+  throw new Error('Daily movement function extraction failed');
+}
+
+await db.exec(movementMatch[0]);
+
+await db.exec(
+  v4Sql.slice(0, engineEnd) + '\ncommit;'
+);
+
+await db.exec(
+  'begin;\n' +
+  v4Sql.slice(activationStart, activationEnd) +
+  '\ncommit;'
+);
+
+await reset();
+await checkins(A, 7, '2026-11-24');
+
+await as(db, 'authenticated', A);
+
+const inactiveV4 = (await db.query(`
+  select * from public.dad_score_view
+`)).rows;
+
+check('V4 inactive view preserves owner access',
+  inactiveV4.length === 1 &&
+  inactiveV4[0].user_id === A);
+
+check('V4 inactive view preserves legacy scores',
+  near(inactiveV4[0]?.mind_score, 70) &&
+  near(inactiveV4[0]?.body_score, 70) &&
+  near(inactiveV4[0]?.bond_score, 70));
+
+await as(db, 'postgres');
+
+await db.exec(`
+  update public.daily_health_score_model_config
+    set effective_week_start = '2026-11-30';
+`);
+
+await as(db, 'authenticated', A);
+
+const activeV4 = (await db.query(`
+  select * from public.dad_score_view
+`)).rows[0];
+
+check('V4 active view applies scaled scoring',
+  near(activeV4?.mind_score, 66.5) &&
+  near(activeV4?.body_score, 66.5) &&
+  near(activeV4?.bond_score, 67) &&
+  near(activeV4?.total_score, 67));
+
+check('V4 suppresses comparisons at activation',
+  activeV4?.mind_week_change === null &&
+  activeV4?.body_week_change === null &&
+  activeV4?.bond_week_change === null);
+
+await as(db, 'authenticated', B);
+
+const otherV4 = (await db.query(`
+  select * from public.dad_score_view
+`)).rows;
+
+check('V4 preserves account isolation',
+  otherV4.length === 1 &&
+  otherV4[0].user_id === B);
+
+await as(db, 'postgres');
+
+
+check('Inactive V4 exposes legacy model metadata',
+  inactiveV4[0]?.score_model_version === 'body_bond_70_30_v3');
+
+check('Active V4 exposes correct model metadata',
+  activeV4?.score_model_version === 'daily_health_70_30_95_v4');
+
+// V4 historical and report integration.
+
+await as(db, 'postgres');
+
+const migrationSource = name => readFileSync(
+  new URL('../../../supabase/migrations/' + name, import.meta.url),
+  'utf8'
+);
+
+function extractFunction(source, name) {
+  const pattern = new RegExp(
+    'create\\s+(?:or\\s+replace\\s+)?function\\s+public\\.' +
+    name +
+    '\\s*\\([\\s\\S]*?\\bas\\s+(\\$[a-zA-Z_0-9]*\\$)[\\s\\S]*?\\1\\s*;',
+    'i'
+  );
+
+  const match = source.match(pattern);
+
+  if (!match) {
+    throw new Error('Missing function: ' + name);
+  }
+
+  return match[0];
+}
+
+const reportSource = migrationSource(
+  '20261115110000_weekly_report_release_0600.sql'
+);
+
+const releaseSource = migrationSource(
+  '20261130140000_weekly_report_release_1800.sql'
+);
+
+const historicalSource = migrationSource(
+  '20261111130000_body_bond_70_30_scoring.sql'
+);
+
+await db.exec(`
+  alter table public.mind_reset_sessions
+    add column if not exists completed_at timestamptz;
+
+  create table if not exists public.weekly_report_snapshots (
+    user_id uuid not null,
+    reporting_week_start date not null,
+    payload jsonb not null,
+    primary key (user_id, reporting_week_start)
+  );
+
+  create table if not exists public.user_streaks (
+    user_id uuid primary key,
+    streak_count integer
+  );
+
+  create table if not exists public.user_streak_freezes (
+    user_id uuid,
+    missed_date date
+  );
+`);
+
+await db.exec(extractFunction(
+  reportSource,
+  'validate_weekly_report_observation'
+));
+
+await db.exec(extractFunction(
+  migrationSource('20261013100000_score_baseline_availability.sql'),
+  'is_dad_score_baseline_available'
+));
+
+await db.exec(extractFunction(
+  reportSource,
+  'build_weekly_report_candidate'
+));
+
+await db.exec(extractFunction(
+  releaseSource,
+  'weekly_report_release_at'
+));
+
+// Reproduce the current release schedule in the isolated fixture.
+const releaseValidator = extractFunction(
+  reportSource,
+  'validate_weekly_report_observation'
+).replace(
+  /\(\(p_week\s*\+\s*6\)::timestamp\s*\+\s*interval '6 hours'\)\s*at time zone 'Europe\/London'/,
+  'public.weekly_report_release_at(p_week)'
+);
+
+const releaseCandidate = extractFunction(
+  reportSource,
+  'build_weekly_report_candidate'
+).replace(
+  /\(\(wk\s*\+\s*6\)::timestamp\s*\+\s*interval '6 hours'\)\s*at time zone 'Europe\/London'/,
+  'public.weekly_report_release_at(wk)'
+);
+
+if (!releaseValidator.includes('public.weekly_report_release_at(p_week)') ||
+    !releaseCandidate.includes('public.weekly_report_release_at(wk)')) {
+  throw new Error('Release fixture replacement failed');
+}
+
+await db.exec(releaseValidator);
+await db.exec(releaseCandidate);
+
+await db.exec(extractFunction(
+  historicalSource,
+  'calculate_dad_score_period'
+));
+
+await reset();
+await checkins(A, 7, '2026-11-23');
+await checkins(A, 7, '2026-11-30');
+
+await as(db, 'service_role');
+
+const legacyBefore = (await db.query(`
+  select * from public.calculate_dad_score_period(
+    '${A}', '2026-11-23', '2026-11-30',
+    '2026-11-23T00:00Z', '2026-11-30T00:00Z'
+  )
+`)).rows[0];
+
+const reportBefore = (await db.query(`
+  select public.build_weekly_report_candidate(
+    '${A}', '2026-11-23', '2026-11-29T18:00Z'
+  ) as result
+`)).rows[0].result;
+
+check('Legacy report available before V4 migration',
+  reportBefore.state === 'available');
+
+await as(db, 'postgres');
+
+await db.query(`
+  insert into public.weekly_report_snapshots
+    (user_id, reporting_week_start, payload)
+  values ($1, $2, $3::jsonb)
+`, [A, '2026-11-23', JSON.stringify(reportBefore.snapshot)]);
+
+const remainingStart = v4Sql.indexOf(
+  '-- Preserve the existing historical calculation exactly.'
+);
+
+if (remainingStart < 0) {
+  throw new Error('Historical migration boundary missing');
+}
+
+// Daily health breakdown and its V2 wrapper are exercised
+// separately in dailyHealthScoringV4.database.mjs.
+const remainingEnd = v4Sql.indexOf(
+  '-- 6. Model-aware daily health breakdown.'
+);
+
+if (remainingEnd <= remainingStart) {
+  throw new Error('Historical migration end boundary missing');
+}
+
+await db.exec(
+  'begin;\n' +
+  v4Sql.slice(remainingStart, remainingEnd) +
+  '\ncommit;'
+);
+
+await as(db, 'service_role');
+
+const legacyAfter = (await db.query(`
+  select * from public.calculate_dad_score_period(
+    '${A}', '2026-11-23', '2026-11-30',
+    '2026-11-23T00:00Z', '2026-11-30T00:00Z'
+  )
+`)).rows[0];
+
+check('V4 preserves historical calculation',
+  JSON.stringify(legacyBefore) === JSON.stringify(legacyAfter));
+
+const historicalV4 = (await db.query(`
+  select * from public.calculate_dad_score_period(
+    '${A}', '2026-11-30', '2026-12-07',
+    '2026-11-30T00:00Z', '2026-12-07T00:00Z'
+  )
+`)).rows[0];
+
+check('V4 historical period applies scaled scores',
+  near(historicalV4.mind_score, 66.5) &&
+  near(historicalV4.body_score, 66.5) &&
+  near(historicalV4.bond_score, 66.5));
+
+const reportV4 = (await db.query(`
+  select public.build_weekly_report_candidate(
+    '${A}', '2026-11-30', '2026-12-06T18:00Z'
+  ) as result
+`)).rows[0].result;
+
+check('V4 report is available at Sunday 6 PM UK',
+  reportV4.state === 'available');
+
+check('V4 report uses correct scoring model',
+  reportV4.snapshot?.period?.scoringModel?.startsWith(
+    'daily_health_70_30_95_v4:'
+  ));
+
+check('V4 report scores match canonical calculation',
+  near(reportV4.snapshot?.pillars?.mind?.score?.value, 66.5) &&
+  near(reportV4.snapshot?.pillars?.body?.score?.value, 66.5) &&
+  near(reportV4.snapshot?.pillars?.bond?.score?.value, 66.5));
+
+check('V4 report suppresses cross-model comparison',
+  reportV4.snapshot?.comparison?.state === 'unavailable' &&
+  reportV4.snapshot?.comparison?.reason === 'model_mismatch');
+
+const earlyReport = (await db.query(`
+  select public.build_weekly_report_candidate(
+    '${A}', '2026-11-30', '2026-12-06T17:59:59Z'
+  ) as result
+`)).rows[0].result;
+
+check('V4 report unavailable before Sunday release',
+  earlyReport.reason === 'before_release');
+
+await as(db, 'postgres');
+
+const savedReport = (await db.query(`
+  select payload from public.weekly_report_snapshots
+  where user_id = '${A}'
+    and reporting_week_start = '2026-11-23'
+`)).rows[0].payload;
+
+check('V4 migration preserves saved report snapshot',
+  JSON.stringify(savedReport) ===
+  JSON.stringify(reportBefore.snapshot));
+
+let activationBlocked = false;
+
+try {
+  await db.exec(`
+    update public.daily_health_score_model_config
+    set effective_week_start = '2026-11-23'
+  `);
+} catch (error) {
+  activationBlocked = error.code === '23514';
+}
+
+check('Retroactive V4 activation is blocked',
+  activationBlocked);
+
+
+// Reproduce the service-role read permissions required by
+// the security-invoker history view in this isolated fixture.
+await as(db, 'postgres');
+
+await db.exec(`
+  grant select on
+    public.user_profile,
+    public.activity_score_config,
+    public.mind_score_model_config,
+    public.body_bond_score_model_config,
+    public.dad_score_model_config,
+    public.daily_health_score_model_config
+  to service_role;
+`);
+
+// Calendar history must use elapsed calendar dates, not rolling dates.
+async function setHistoryToday(day) {
+  await as(db, 'postgres');
+
+  await db.exec(`
+    create or replace function public.scoring_current_date(uuid)
+    returns date language sql stable
+    as $$ select '${day}'::date $$;
+  `);
+
+  await as(db, 'service_role');
+}
+
+async function readHistoryWeek(week) {
+  return (await db.query(`
+    select *
+    from public.dad_score_history_view
+    where user_id = '${A}'
+      and week_start = '${week}'
+  `)).rows[0];
+}
+
+const calendarCases = [
+  ['2026-11-30', 9.5, 10, 'Monday'],
+  ['2026-12-01', 19, 19, 'Tuesday'],
+  ['2026-12-03', 38, 38, 'Thursday'],
+  ['2026-12-06', 66.5, 67, 'Sunday'],
+];
+
+for (const [day, expectedPillar, expectedTotal, label] of calendarCases) {
+  await setHistoryToday(day);
+
+  const point = await readHistoryWeek('2026-11-30');
+
+  check(`V4 calendar history ${label} uses elapsed dates`,
+    Boolean(point) &&
+    near(point.mind_score, expectedPillar) &&
+    near(point.body_score, expectedPillar) &&
+    near(point.bond_score, expectedPillar) &&
+    near(point.total_score, expectedTotal),
+    JSON.stringify(point));
+}
+
+await setHistoryToday('2026-11-30');
+
+const mondayHistory = await readHistoryWeek('2026-11-30');
+
+check('V4 calendar history excludes future check-ins',
+  near(mondayHistory.mind_score, 9.5) &&
+  near(mondayHistory.body_score, 9.5) &&
+  near(mondayHistory.bond_score, 9.5));
+
+check('V4 calendar history exposes correct model metadata',
+  mondayHistory.score_model_version ===
+    'daily_health_70_30_95_v4');
+
+const mondayRolling = (await db.query(`
+  select *
+  from public.calculate_dad_score_rolling_v4(
+    '${A}', '2026-12-01'
+  )
+`)).rows[0];
+
+check('V4 live rolling score does not reset on Monday',
+  near(mondayRolling.mind_score, 66.5) &&
+  near(mondayRolling.body_score, 66.5) &&
+  near(mondayRolling.bond_score, 66.5));
+
+const previousWeek = await readHistoryWeek('2026-11-23');
+
+check('Calendar history preserves the previous scoring model',
+  previousWeek.score_model_version !==
+    'daily_health_70_30_95_v4');
+
+check('Calendar history preserves legacy pillar calculations',
+  near(previousWeek.mind_score, n(legacyBefore.mind_score)) &&
+  near(previousWeek.body_score, n(legacyBefore.body_score)) &&
+  near(previousWeek.bond_score, n(legacyBefore.bond_score)));
+
+await setHistoryToday('2026-12-07');
+
+const completedWeek = await readHistoryWeek('2026-11-30');
+
+check('Completed V4 calendar week retains its full score',
+  near(completedWeek.mind_score, 66.5) &&
+  near(completedWeek.body_score, 66.5) &&
+  near(completedWeek.bond_score, 66.5));
+
+const nextWeek = await readHistoryWeek('2026-12-07');
+
+check('New calendar week preserves its canonical boundary',
+  Boolean(nextWeek) &&
+  !nextWeek.mind_has_data &&
+  !nextWeek.body_has_data &&
+  !nextWeek.bond_has_data);
+
+for (const role of ['anon', 'authenticated']) {
+  await as(db, role, A);
+
+  let denied = false;
+
+  try {
+    await db.query(`
+      select * from public.dad_score_history_view
+    `);
+  } catch (error) {
+    denied = error.code === '42501';
+  }
+
+  check(`Calendar history rejects direct ${role} access`,
+    denied);
+}
+
+await setHistoryToday('2026-11-30');
+
+
+// V4 report observation regression checks.
+await as(db, 'service_role');
+
+check('V4 report cutoff metadata is correct',
+  Date.parse(reportV4.snapshot?.cutoffAt) ===
+  Date.parse('2026-12-06T18:00:00Z'));
+
+check('V4 report delivery metadata is correct',
+  Date.parse(reportV4.snapshot?.deliveryAt) ===
+  Date.parse('2026-12-06T18:00:00Z'));
+
+check('V4 report capture metadata is correct',
+  Date.parse(reportV4.snapshot?.capturedAt) ===
+  Date.parse('2026-12-06T18:00:00Z'));
+
+const delayedReport = (await db.query(`
+  select public.build_weekly_report_candidate(
+    '${A}', '2026-11-30', '2026-12-06T18:15Z'
+  ) as result
+`)).rows[0].result;
+
+check('V4 report supports delayed capture',
+  delayedReport.state === 'available');
+
+check('V4 delayed capture preserves scheduled delivery',
+  Date.parse(delayedReport.snapshot?.deliveryAt) ===
+  Date.parse('2026-12-06T18:00:00Z'));
+
+check('V4 delayed capture uses actual observation cutoff',
+  Date.parse(delayedReport.snapshot?.cutoffAt) ===
+  Date.parse('2026-12-06T18:15:00Z'));
+
+const afterWeekReport = (await db.query(`
+  select public.build_weekly_report_candidate(
+    '${A}', '2026-11-30', '2026-12-07T01:00Z'
+  ) as result
+`)).rows[0].result;
+
+check('V4 report cutoff cannot exceed reporting week',
+  afterWeekReport.state === 'available' &&
+  Date.parse(afterWeekReport.snapshot?.cutoffAt) ===
+  Date.parse('2026-12-07T00:00:00Z'));
+
+check('V4 delayed report preserves canonical pillar scores',
+  near(afterWeekReport.snapshot?.pillars?.mind?.score?.value, 66.5) &&
+  near(afterWeekReport.snapshot?.pillars?.body?.score?.value, 66.5) &&
+  near(afterWeekReport.snapshot?.pillars?.bond?.score?.value, 66.5));
+
+
+// Verify seasonal UK release boundaries.
+await as(db, 'service_role');
+
+const seasonalRelease = (await db.query(`
+  select
+    public.weekly_report_release_at('2026-12-07') as winter,
+    public.weekly_report_release_at('2027-06-07') as summer
+`)).rows[0];
+
+check('V4 winter release uses GMT',
+  Date.parse(seasonalRelease.winter) ===
+  Date.parse('2026-12-13T18:00:00Z'));
+
+check('V4 summer release uses BST',
+  Date.parse(seasonalRelease.summer) ===
+  Date.parse('2027-06-13T17:00:00Z'));
+
+// Verify rejection of future Mind Reset contributions.
+await as(db, 'postgres');
+
+await db.exec('begin');
+
+try {
+  await resets(A, 1);
+
+  await db.exec(`
+    update public.mind_reset_sessions
+    set activity_date = '2026-12-06',
+        completed_at = '2026-12-06T18:01:00Z'
+    where user_id = '${A}'
+  `);
+
+  await as(db, 'service_role');
+
+  const futureResetReport = (await db.query(`
+    select public.build_weekly_report_candidate(
+      '${A}', '2026-11-30', '2026-12-06T18:00Z'
+    ) as result
+  `)).rows[0].result;
+
+  check('V4 report rejects future Mind Reset completion',
+    futureResetReport.state === 'unavailable' &&
+    futureResetReport.reason === 'future_contribution',
+    JSON.stringify(futureResetReport));
+
+} finally {
+  await db.exec('rollback');
+}
+
+await as(db, 'postgres');
+
+
+// Verify report observation across account timezones.
+await as(db, 'postgres');
+
+const timezoneCases = [
+  {
+    zone: 'America/Los_Angeles',
+    label: 'western',
+    cutoff: '2026-12-06T18:00:00Z',
+    weekEnd: '2026-12-07T08:00:00Z',
+  },
+  {
+    zone: 'Australia/Sydney',
+    label: 'eastern',
+    cutoff: '2026-12-06T13:00:00Z',
+    weekEnd: '2026-12-06T13:00:00Z',
+  },
+];
+
+for (const scenario of timezoneCases) {
+  await as(db, 'postgres');
+  await db.exec('begin');
+
+  try {
+    await db.exec(`
+      create or replace function
+        public.scoring_timezone_at(uuid,timestamptz)
+      returns text language sql stable
+      as $$ select '${scenario.zone}'::text $$;
+
+      create or replace function
+        public.scoring_week_boundary(uuid,date)
+      returns timestamptz language sql stable
+      as $$
+        select $2::timestamp at time zone '${scenario.zone}'
+      $$;
+
+      create or replace function
+        public.scoring_date_at(uuid,timestamptz)
+      returns date language sql stable
+      as $$
+        select ($2 at time zone '${scenario.zone}')::date
+      $$;
+    `);
+
+    await as(db, 'service_role');
+
+    const boundary = (await db.query(`
+      select public.scoring_week_boundary(
+        '${A}', '2026-12-07'
+      ) as week_end
+    `)).rows[0];
+
+    check(`V4 ${scenario.label} timezone week boundary`,
+      Date.parse(boundary.week_end) ===
+      Date.parse(scenario.weekEnd));
+
+    const candidate = (await db.query(`
+      select public.build_weekly_report_candidate(
+        '${A}', '2026-11-30', '2026-12-06T18:00Z'
+      ) as result
+    `)).rows[0].result;
+
+    check(`V4 ${scenario.label} timezone report is available`,
+      candidate.state === 'available',
+      JSON.stringify(candidate));
+
+    check(`V4 ${scenario.label} timezone preserves UK delivery`,
+      Date.parse(candidate.snapshot?.deliveryAt) ===
+      Date.parse('2026-12-06T18:00:00Z'));
+
+    check(`V4 ${scenario.label} timezone uses correct cutoff`,
+      Date.parse(candidate.snapshot?.cutoffAt) ===
+      Date.parse(scenario.cutoff));
+
+    check(`V4 ${scenario.label} timezone preserves pillar scores`,
+      near(candidate.snapshot?.pillars?.mind?.score?.value, 66.5) &&
+      near(candidate.snapshot?.pillars?.body?.score?.value, 66.5) &&
+      near(candidate.snapshot?.pillars?.bond?.score?.value, 66.5));
+
+    // Add an account-local Monday check-in.
+    await as(db, 'postgres');
+    await checkins(A, 1, '2026-12-07');
+    await as(db, 'service_role');
+
+    const nextDayCandidate = (await db.query(`
+      select public.build_weekly_report_candidate(
+        '${A}', '2026-11-30', '2026-12-06T18:00Z'
+      ) as result
+    `)).rows[0].result;
+
+    check(`V4 ${scenario.label} report excludes next-week check-in`,
+      nextDayCandidate.state === 'available' &&
+      near(nextDayCandidate.snapshot?.pillars?.mind?.score?.value, 66.5) &&
+      near(nextDayCandidate.snapshot?.pillars?.body?.score?.value, 66.5) &&
+      near(nextDayCandidate.snapshot?.pillars?.bond?.score?.value, 66.5),
+      JSON.stringify(nextDayCandidate));
+
+  } finally {
+    await db.exec('rollback');
+  }
+}
+
+await as(db, 'postgres');
+
 await db.close();
 done();
