@@ -130,7 +130,7 @@ export async function GET(request: Request) {
       const pairs = (sleepResult.data ?? []).flatMap((row) => {
         const mood = moodByDate.get(String(row.date));
         const hours = Number(row.hours);
-        return mood != null && mood > 0 && hours > 0 ? [{ mood, hours }] : [];
+        return mood != null && mood > 0 && Number.isFinite(hours) && hours > 0 && hours <= 24 ? [{ mood, hours }] : [];
       });
       const average = (rows: typeof pairs) => rows.length ? rows.reduce((sum, row) => sum + row.mood, 0) / rows.length : null;
       const highMood = average(pairs.filter((row) => row.hours >= 7));
@@ -177,14 +177,18 @@ export async function GET(request: Request) {
       const [workouts, journal, dadDates, sleep, streak, moods] = await Promise.all([
         context.admin.from("workout_sessions").select("id", { count: "exact", head: true }).eq("user_id", context.userId).gte("performed_at", monthStartTime).lt("performed_at", monthEndTime),
         context.admin.from("journal_entries").select("id", { count: "exact", head: true }).eq("user_id", context.userId).gte("created_at", monthStartTime).lt("created_at", monthEndTime),
-        context.admin.from("dad_dates").select("id", { count: "exact", head: true }).eq("user_id", context.userId).eq("source", "ai_search"),
+        context.admin.from("dad_day_searches").select("id", { count: "exact", head: true }).eq("user_id", context.userId).gte("searched_at", monthStartTime).lt("searched_at", monthEndTime),
         context.admin.from("sleep_logs").select("hours").eq("user_id", context.userId).gte("date", monthStart).lt("date", nextMonthStart),
         context.admin.from("user_streaks").select("streak_count").eq("user_id", context.userId).maybeSingle(),
         context.admin.from("mood_logs").select("mood_value,mood_scale_version").eq("user_id", context.userId).gte("date", monthStart).lt("date", nextMonthStart),
       ]);
       const error = workouts.error ?? journal.error ?? dadDates.error ?? sleep.error ?? streak.error ?? moods.error;
       if (error) throw error;
-      const sleepRows = sleep.data ?? [];
+      const sleepRows = (sleep.data ?? []).filter((row) => {
+        if (row.hours == null) return false;
+        const hours = Number(row.hours);
+        return Number.isFinite(hours) && hours >= 0 && hours <= 24;
+      });
       const moodRows = moods.data ?? [];
       const sleepAverage = sleepRows.length ? sleepRows.reduce((sum, row) => sum + Number(row.hours), 0) / sleepRows.length : null;
       const moodAverage = moodRows.length
