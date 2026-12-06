@@ -94,7 +94,11 @@ export async function GET(request: Request) {
         point.score_model_version === latestModelVersion
           && (point.mind_has_data || point.body_has_data || point.bond_has_data),
       );
-      return json({ points });
+      const historicalPoints = rows.filter((point) =>
+        point.score_model_version !== latestModelVersion
+          && (point.mind_has_data || point.body_has_data || point.bond_has_data),
+      );
+      return json({ points, historicalPoints, latestModelVersion });
     }
 
     if (kind === "manual-activity-trends") {
