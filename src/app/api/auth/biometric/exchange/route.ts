@@ -108,15 +108,21 @@ export async function POST(request: Request) {
       return json({ code: "exchange_unavailable" }, 503);
     }
 
-    const { error: updateError } = await admin
+    const { data: activeDevice, error: updateError } = await admin
       .from("biometric_device_credentials")
       .update({ last_used_at: new Date().toISOString() })
-      .eq("id", deviceResult.data.id);
+      .eq("id", deviceResult.data.id)
+      .eq("user_id", deviceResult.data.user_id)
+      .eq("credential_digest", deviceResult.data.credential_digest)
+      .select("id")
+      .maybeSingle();
+
     if (updateError) {
-      console.error("[auth/biometric/exchange] last-used update failed", {
-        deviceId: deviceResult.data.id,
-        code: updateError.code,
-      });
+      return json({ code: "exchange_unavailable" }, 503);
+    }
+
+    if (!activeDevice) {
+      return json({ code: "credential_invalid" }, 401);
     }
 
     return json({ tokenHash, type: "magiclink" }, 200);
