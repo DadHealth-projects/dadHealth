@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { usePathname } from "next/navigation";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -33,6 +34,14 @@ export default function Providers({ children }: { children: ReactNode }) {
   // QueryClient inside useState so it is created once per client mount and
   // never shared across SSR renders or recreated on re-renders.
   const [queryClient] = useState(() => makeQueryClient());
+  const pathname = usePathname();
+
+  if (
+    pathname === "/auth/reset-password" ||
+    pathname === "/auth/reset-password/"
+  ) {
+    return <>{children}</>;
+  }
 
   return (
     <QueryClientProvider client={queryClient}>
