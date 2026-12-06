@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import Providers from "./providers";
 import "../index.css";
 import { OG_HERO_IMAGE } from "@/lib/images";
-import AnalyticsConsent from "@/components/analytics/AnalyticsConsent";
+import RouteAnalyticsConsent from "@/components/analytics/RouteAnalyticsConsent";
 import { SITE_URL } from "@/lib/marketingMetadata";
 
 export const viewport: Viewport = {
@@ -38,7 +38,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className="h-full bg-background" suppressHydrationWarning>
       <body className="min-h-dvh" suppressHydrationWarning>
         <Providers>{children}</Providers>
-        <AnalyticsConsent />
+        <RouteAnalyticsConsent />
       </body>
     </html>
   );
