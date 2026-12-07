@@ -39,7 +39,7 @@ export async function sendOneSignalToExternalUserId(args: {
 
   const text = await response.text().catch(() => "");
   if (!response.ok) {
-    throw new Error(`OneSignal error ${response.status}: ${text}`);
+    throw new Error(`OneSignal error ${response.status}`);
   }
 
   const body = JSON.parse(text || "{}") as {
@@ -49,7 +49,7 @@ export async function sendOneSignalToExternalUserId(args: {
 
 if (body.errors) {
   throw new Error(
-    `OneSignal returned delivery errors: ${JSON.stringify(body.errors)}`
+    "OneSignal returned delivery errors"
   );
 }
 
@@ -58,9 +58,7 @@ if (typeof body.id !== "string" || !body.id) {
   }
 
   console.info("[notifications/onesignal] Message accepted", {
-    user: args.externalUserId.slice(0, 8),
     type: args.payload.type,
-    providerMessage: body.id.slice(0, 8),
   });
 
   return { id: body.id };

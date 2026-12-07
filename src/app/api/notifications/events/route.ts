@@ -112,7 +112,6 @@ async function communityReply(body: Extract<EventBody, { type: "community_reply"
     if (!(await canNotifyPrivateCircleMember(admin, comment.post_id, recipient))) recipients.delete(recipient);
   }
   console.info("[notifications/events] Community recipients resolved", {
-    record: comment.id.slice(0, 8),
     recipients: recipients.size,
     isThreadReply: Boolean(comment.parent_id),
   });
@@ -293,7 +292,7 @@ export async function POST(request: Request) {
     return NextResponse.json({error:'Invalid notification event'},{status:400});
   }
   try {
-    console.info('[notifications/events] Event received', {type:body.type,record:body.record_id.slice(0,8)});
+    console.info('[notifications/events] Event received', {type:body.type});
     const result = body.type === 'community_reply' ? await communityReply(body)
       : body.type === 'community_like' ? await communityLike(body) : await coParentEvent(body);
     console.info('[notifications/events] Event processed', {type:body.type,...result});
