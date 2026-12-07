@@ -90,13 +90,16 @@ test('remote cleanup requires provider completion and zero remaining events', as
   };
 
   assert.equal(await erasePosthogOwner(owner, p, async () => saved++, transport), false);
-  assert.equal(saved, 2);
+  assert.equal(saved, 4);
+  assert.ok(paths.some(path =>
+    path.includes('/projects/145008/') &&
+    path.includes('bulk_delete')
+  ), 'primary deletion starts before legacy verification');
 
   assert.equal(await erasePosthogOwner(owner, p, async () => saved++, transport), false);
 
   complete = true;
 
-  assert.equal(await erasePosthogOwner(owner, p, async () => saved++, transport), false);
   assert.equal(await erasePosthogOwner(owner, p, async () => saved++, transport), false);
   assert.equal(await erasePosthogOwner(owner, p, async () => saved++, transport), true);
   assert.ok(paths.some(path => path.includes('/projects/162656/')));
@@ -161,7 +164,7 @@ test('web requires explicit grant, renews known capability and never creates acc
  storageFailed=false;listeners.online();await tick();assert.equal(captures().length,2);
 });
 
-test('deletion waits for local leases and remote erasure; exhausted pending cleanup cannot claim success',async()=>{
+test('deletion waits for local leases and remote erasure without exhausting pending retries',async()=>{
  process.env.ANALYTICS_PRIVACY_ENABLED='true';
  let drained=false,remoteDone=false,remoteCalls=0;const patches=[];
  class PrivacyError extends Error {constructor(code){super(code);this.code=code;}}
@@ -172,11 +175,34 @@ test('deletion waits for local leases and remote erasure; exhausted pending clea
  });
  const op={user_id:owner,attempts:1,account_removed_at:'fixture',checkpoint:{external:'{}',storage:true,onesignal:true}};
  const admin={rpc:async(name)=>({data:name==='prepare_analytics_erasure'?(drained?'required':'draining'):null})};
- await deletion.processDeletion(admin,op);assert.equal(remoteCalls,0);assert.equal(patches.length,0);
- drained=true;await deletion.processDeletion(admin,op);assert.equal(remoteCalls,1);assert.equal(patches.length,0);
- await assert.rejects(deletion.processDeletion(admin,{...op,attempts:8}),e=>e.code==='analytics_cleanup_pending');
+ await deletion.processDeletion(admin,op);
+ assert.equal(remoteCalls,0);
+ assert.equal(patches.at(-1).state,'cleanup_pending');
+ assert.equal(patches.at(-1).attempts,0);
+ assert.equal(patches.at(-1).lease_token,null);
+ assert.equal(patches.at(-1).lease_until,null);
+ assert.ok(patches.at(-1).next_attempt_at);
+
+ drained=true;
+ await deletion.processDeletion(admin,op);
+ assert.equal(remoteCalls,1);
+ assert.equal(patches.at(-1).state,'cleanup_pending');
+ assert.equal(patches.at(-1).checkpoint.analyticsPrepared,true);
+ assert.equal(patches.at(-1).attempts,0);
+ assert.equal(patches.at(-1).lease_token,null);
+
+ await deletion.processDeletion(admin,{...op,attempts:8});
+ assert.equal(remoteCalls,2);
+ assert.equal(patches.at(-1).state,'cleanup_pending');
+ assert.equal(patches.at(-1).attempts,7);
+ assert.equal(patches.at(-1).lease_token,null);
+ assert.equal(patches.at(-1).lease_until,null);
  assert.ok(!patches.some(p=>p.state==='completed'));
- remoteDone=true;await deletion.processDeletion(admin,op);assert.equal(patches.at(-1).state,'completed');assert.ok(patches.some(p=>p.checkpoint?.analytics===true));
+
+ remoteDone=true;
+ await deletion.processDeletion(admin,op);
+ assert.equal(patches.at(-1).state,'completed');
+ assert.ok(patches.some(p=>p.checkpoint?.analytics===true));
 });
 
 test('remote erasure with missing credentials is a failure even when collection/delivery flags are disabled',async()=>{
@@ -257,4 +283,84 @@ test('cached or unknown freshness never completes either project erasure',async(
    return Response.json({results:[],next:null});
   }),e=>e.code==='posthog_cleanup_invalid');
  }
+});
+
+
+test('either pending project allows the other to progress without completing erasure', async () => {
+  const {erasePosthogOwner} = load(
+    'src/lib/analytics/privacy.ts',
+    {'./service':api,'./contract':contract}
+  );
+
+  process.env.POSTHOG_API_KEY = 'fixture';
+  process.env.POSTHOG_PROJECT_ID = '145008';
+  process.env.ANALYTICS_POSTHOG_API_HOST = 'https://eu.posthog.com';
+
+  for (const pendingProject of ['162656', '145008']) {
+    const progress = {};
+    const requests = [];
+    let pending = true;
+
+    const transport = async (url, init) => {
+      requests.push(url);
+      const project = url.includes('/162656/') ? '162656' : '145008';
+
+      if (url.includes('/bulk_delete/')) {
+        const body = JSON.parse(init.body);
+        assert.equal(body.delete_events, true);
+        assert.equal(body.delete_recordings, true);
+        return Response.json({});
+      }
+
+      if (url.includes('/deletion_status/')) {
+        const blocked = pending && project === pendingProject;
+        return Response.json({
+          results: [{
+            status: blocked ? 'pending' : 'completed',
+            delete_verified_at: blocked ? null : new Date().toISOString()
+          }],
+          next: null
+        });
+      }
+
+      if (url.includes('/query/')) {
+        return Response.json({results:[[0]],is_cached:false});
+      }
+
+      const state = project === '162656'
+        ? progress
+        : progress.analyticsProject145008;
+
+      return Response.json({
+        results: state?.analyticsDeletionRequested
+          ? []
+          : [{uuid:id,distinct_ids:[owner]}],
+        next:null
+      });
+    };
+
+    const run = () => erasePosthogOwner(
+      owner, progress, async()=>{}, transport
+    );
+
+    assert.equal(await run(), false);
+
+    for (let i=0;i<3;i++) {
+      assert.equal(await run(), false);
+    }
+
+    const other = pendingProject === '162656' ? '145008' : '162656';
+
+    assert.ok(requests.some(url =>
+      url.includes('/'+other+'/') && url.includes('/query/')
+    ), 'unblocked project reaches event verification');
+
+    assert.equal(requests.filter(url =>
+      url.includes('/bulk_delete/')
+    ).length, 2);
+
+    pending = false;
+    assert.equal(await run(), false);
+    assert.equal(await run(), true);
+  }
 });

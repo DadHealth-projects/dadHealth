@@ -91,9 +91,18 @@ test('erasure checkpoints status pagination and rejects a foreign-person next pa
  config();const person=id(4), p={analyticsDiscoveryComplete:true,analyticsAliases:[owner],analyticsPersons:[person],analyticsDeletionRequested:true};
  const next=`https://eu.posthog.com/api/projects/162656/persons/deletion_status/?person_uuid=${person}&status=all&cursor=2`;
  const completed={status:'completed',delete_verified_at:new Date().toISOString()};let saved=0;
- assert.equal(await erasure.erasePosthogOwner(owner,p,async()=>{saved++;},async()=>Response.json({results:[completed],next})),false);
+ p.analyticsProject145008={
+  analyticsDiscoveryComplete:true,
+  analyticsAliases:[owner],
+  analyticsPersons:[],
+  analyticsDeletionRequested:true
+ };
+ const primaryResponse=url=>url.includes('/query/')
+  ? Response.json({results:[[0]],is_cached:false})
+  : Response.json({results:[],next:null});
+ assert.equal(await erasure.erasePosthogOwner(owner,p,async()=>{saved++;},async url=>url.includes('/145008/')?primaryResponse(url):Response.json({results:[completed],next})),false);
  assert.equal(saved,1);assert.match(p.analyticsStatusCursor,/cursor=2/);assert.equal(p.analyticsStatusIndex,undefined);
- assert.equal(await erasure.erasePosthogOwner(owner,p,async()=>{},async url=>{assert.match(url,/cursor=2/);return Response.json({results:[completed],next:null});}),false);
+ assert.equal(await erasure.erasePosthogOwner(owner,p,async()=>{},async url=>{if(url.includes('/145008/'))return primaryResponse(url);assert.match(url,/cursor=2/);return Response.json({results:[completed],next:null});}),false);
  assert.equal(p.analyticsStatusIndex,1);assert.equal(p.analyticsStatusCursor,null);
  p.analyticsStatusIndex=0;
  await assert.rejects(erasure.erasePosthogOwner(owner,p,async()=>{},async()=>Response.json({results:[completed],next:next.replace(person,id(5))})),e=>e.code==='posthog_cleanup_invalid');
