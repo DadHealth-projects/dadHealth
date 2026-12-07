@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { safeError } from "@/lib/safeError";
 
 export const HAPPENING_IMAGE_BUCKET = "happening-images";
 export const MAX_LIVE_HAPPENINGS = 3;
@@ -170,7 +171,7 @@ export async function getLiveHappenings(now = new Date()): Promise<HomepageHappe
     .limit(MAX_LIVE_HAPPENINGS);
 
   if (error) {
-    console.error("[homepage happenings]", error);
+    console.error("[homepage happenings]", safeError(error));
     return [];
   }
   return (data ?? []) as HomepageHappening[];

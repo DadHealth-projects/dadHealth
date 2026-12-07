@@ -188,8 +188,6 @@ Rules:
     if (error) throw error;
     console.info("[generate-workout] workout saved", {
       requestId,
-      userId: user.id,
-      workoutId: data.id,
       exerciseCount: exercises.length,
     });
     return NextResponse.json(data);
