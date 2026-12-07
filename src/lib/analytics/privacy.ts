@@ -20,14 +20,26 @@ export async function erasePosthogOwner(
   }
   // Existing root checkpoints belong to 162656. Never reuse them in 145008.
   // Read-only inspection confirmed retained member events in the legacy project.
-  if (!await erasePosthogProject(owner, progress, save, transport, validateAliases, '162656')) return false;
   const current = progress.analyticsProject145008;
   if (current != null && (typeof current !== 'object' || Array.isArray(current))) {
     throw new AnalyticsError('posthog_cleanup_invalid');
   }
+
   const active = (current ?? {}) as Record<string, unknown>;
   progress.analyticsProject145008 = active;
-  return erasePosthogProject(owner, active, save, transport, validateAliases, '145008');
+
+  // Advance both projects even when either is awaiting provider verification.
+  // Keep requests sequential to avoid concurrent checkpoint writes.
+  const legacyComplete = await erasePosthogProject(
+    owner, progress, save, transport, validateAliases, '162656'
+  );
+
+  const primaryComplete = await erasePosthogProject(
+    owner, active, save, transport, validateAliases, '145008'
+  );
+
+  // Never report full erasure until both projects are verified.
+  return legacyComplete && primaryComplete;
 }
 
 async function erasePosthogProject(
