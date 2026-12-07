@@ -12,7 +12,7 @@ This Next.js repository serves the public website and shared backend used by `..
 
 ## Operational rules
 
-- Weekly saved reports release Sunday 06:00 Europe/London, including GMT/BST. Report storage is independent of push delivery and account-local quiet hours.
+- Weekly saved reports release Sunday 18:00 Europe/London, including GMT/BST, from reporting week 2026-11-30. Earlier reports retain their original 06:00 release. Report storage is independent of push delivery and account-local quiet hours.
 - Account-local dates and canonical versioned scoring remain backend-owned. Comparison changes are points, not percentages.
 - Preserve immutable snapshots and owner-filtered Free/Pro projections. Unknown access is neither Free nor Pro.
 - Preserve explicit confirmations for destructive operations, secure recovery and truthful failure/progress states.
