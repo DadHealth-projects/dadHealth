@@ -1,7 +1,12 @@
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import ts from 'typescript';import {readFileSync} from 'node:fs';import * as crypto from 'node:crypto';
 class PrivacyError extends Error{constructor(code){super(code);this.code=code;}}
 function load(path,deps,extras={}){const exports={};vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../'+path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports,Buffer,Date,URL,URLSearchParams,AbortSignal,process:{env:{PRIVACY_CLEANUP_KEY:Buffer.alloc(32,1).toString('base64')}},require:id=>{assert.ok(id in deps,id);return deps[id];},...extras});return exports;}
-function harness(){const h={calls:[],patches:[],storage:[{bucket:'fixture',path:'owner/file'}],apple:false,integrations:[],failStorage:false,failExternal:false};const deps={'@/lib/analytics/privacy':{erasePosthogOwner:async()=>{throw Error('remote analytics disabled in legacy fixture');}},'./auth':{PrivacyError},'./operations':{checkpoint:async(a,o,p)=>{h.patches.push(p);}},'./external-cleanup':{sealCleanup:v=>JSON.stringify(v),openCleanup:JSON.parse,deleteOneSignalOwner:async()=>{h.calls.push('onesignal');if(h.failExternal)throw new PrivacyError('external_failed');},revokeAppleToken:async()=>{h.calls.push('apple');},revokeWearableAuthorization:async integration=>{if(!['garmin','fitbit'].includes(integration.provider))throw new PrivacyError('unsupported_integration_provider');h.calls.push(integration.provider);}}};const api=load('src/lib/privacy/deletion.ts',deps);const admin={auth:{admin:{getUserById:async()=>({data:{user:{identities:h.apple?[{provider:'apple'}]:[]}},error:null}),deleteUser:async()=>{h.calls.push('auth');return {error:null};}}},from:()=>({select:()=>({eq:async()=>({data:h.integrations,error:null})})}),rpc:async(name)=>{h.calls.push(name);if(name==='prepare_analytics_erasure')return {data:'clear',error:null};if(name==='list_account_privacy_objects'){const data=h.storage;h.storage=[];return {data,error:null};}return {data:true,error:null};},storage:{from:()=>({remove:async()=>{h.calls.push('storage');return {error:h.failStorage?{}:null};}})}};return {h,api,admin,op:{id:'id',user_id:'owner',lease_token:'lease',checkpoint:{},account_removed_at:null}};}
+function harness(){const h={analyticsState:'clear',analyticsComplete:false,calls:[],patches:[],storage:[{bucket:'fixture',path:'owner/file'}],apple:false,integrations:[],failStorage:false,failExternal:false};const deps={'@/lib/analytics/privacy':{erasePosthogOwner:async(owner,progress,save)=>{
+          h.calls.push('analytics');
+          progress.analyticsDeletionRequested=true;
+          await save();
+          return h.analyticsComplete;
+        }},'./auth':{PrivacyError},'./operations':{checkpoint:async(a,o,p)=>{h.patches.push(p);}},'./external-cleanup':{sealCleanup:v=>JSON.stringify(v),openCleanup:JSON.parse,deleteOneSignalOwner:async()=>{h.calls.push('onesignal');if(h.failExternal)throw new PrivacyError('external_failed');},revokeAppleToken:async()=>{h.calls.push('apple');},revokeWearableAuthorization:async integration=>{if(!['garmin','fitbit'].includes(integration.provider))throw new PrivacyError('unsupported_integration_provider');h.calls.push(integration.provider);}}};const api=load('src/lib/privacy/deletion.ts',deps,{fetch:async()=>{throw Error('unexpected network request');}});const admin={auth:{admin:{getUserById:async()=>({data:{user:{identities:h.apple?[{provider:'apple'}]:[]}},error:null}),deleteUser:async()=>{h.calls.push('auth');return {error:null};}}},from:()=>({select:()=>({eq:async()=>({data:h.integrations,error:null})})}),rpc:async(name)=>{h.calls.push(name);if(name==='prepare_analytics_erasure')return {data:h.analyticsState,error:null};if(name==='list_account_privacy_objects'){const data=h.storage;h.storage=[];return {data,error:null};}return {data:true,error:null};},storage:{from:()=>({remove:async()=>{h.calls.push('storage');return {error:h.failStorage?{}:null};}})}};return {h,api,admin,op:{id:'id',user_id:'owner',lease_token:'lease',checkpoint:{},account_removed_at:null}};}
 test('deletion removes storage before private cleanup and Auth; completion follows external cleanup',async()=>{const {h,api,admin,op}=harness();await api.processDeletion(admin,op);assert.ok(h.calls.indexOf('storage')<h.calls.indexOf('auth'));assert.ok(h.calls.indexOf('cleanup_account_private_records')<h.calls.indexOf('auth'));assert.ok(h.calls.indexOf('auth')<h.calls.indexOf('onesignal'));assert.equal(h.patches.at(-1).state,'completed');assert.ok(h.patches.some(p=>p.state==='account_removed'));});
 test('failed storage cleanup never deletes Auth',async()=>{const {h,api,admin,op}=harness();h.failStorage=true;await assert.rejects(api.processDeletion(admin,op));assert.ok(!h.calls.includes('auth'));assert.ok(!h.patches.some(p=>p.state==='completed'));});
 test('external failure after Auth removal never claims cleanup completed',async()=>{const {h,api,admin,op}=harness();h.failExternal=true;await assert.rejects(api.processDeletion(admin,op));assert.ok(op.account_removed_at);assert.ok(!h.patches.some(p=>p.state==='completed'));});
@@ -78,4 +83,81 @@ test('Apple web grant exchange binds subject audience nonce and uses web revocat
  assert.equal(calls[0].init.body.get('client_id'),'web-service');assert.equal(calls[0].init.body.get('redirect_uri'),'https://fixture.invalid/api/account/privacy-verification');
  await api.revokeAppleToken('fixture-refresh',true);assert.equal(calls[1].init.body.get('client_id'),'web-service');
  for(const patch of [{sub:'other'},{aud:'native-app'},{nonce:'wrong'},{exp:0}]){const original=claims;claims={...claims,...patch};await assert.rejects(api.acquireAppleRevocationToken('code','subject',true,'expected'),e=>e.code==='apple_identity_mismatch');claims=original;}
+});
+
+
+test('analytics waiting preserves account removal and does not exhaust retries', async()=>{
+  const {h,api,admin,op}=harness();
+  h.analyticsState='required';
+  op.attempts=8;
+
+  await api.processDeletion(admin,op);
+
+  assert.ok(op.account_removed_at);
+  assert.ok(h.calls.indexOf('auth')<h.calls.indexOf('analytics'));
+  assert.equal(h.patches.at(-1).state,'cleanup_pending');
+  assert.equal(h.patches.at(-1).attempts,7);
+  assert.equal(h.patches.at(-1).lease_token,null);
+  assert.equal(h.patches.at(-1).checkpoint.analyticsPrepared,true);
+  assert.equal(h.patches.at(-1).checkpoint.analyticsDeletionRequested,true);
+  assert.ok(!h.calls.includes('confirm_analytics_erasure'));
+  assert.ok(!h.patches.some(p=>p.state==='completed'));
+});
+
+test('analytics delivery draining defers account removal without exhausting retries', async()=>{
+  const {h,api,admin,op}=harness();
+  h.analyticsState='draining';
+  op.attempts=8;
+
+  await api.processDeletion(admin,op);
+
+  assert.equal(h.patches.at(-1).state,'queued');
+  assert.equal(h.patches.at(-1).attempts,7);
+  assert.equal(h.patches.at(-1).lease_token,null);
+  assert.ok(!h.calls.includes('auth'));
+  assert.ok(!h.calls.includes('analytics'));
+});
+
+test('pending analytics cleanup resumes after Auth removal without repeating local deletion', async()=>{
+  const {h,api,admin,op}=harness();
+  h.analyticsState='required';
+  op.attempts=1;
+
+  await api.processDeletion(admin,op);
+
+  op.checkpoint=JSON.parse(JSON.stringify(h.patches.at(-1).checkpoint));
+  h.analyticsComplete=true;
+  h.calls.length=0;
+  h.patches.length=0;
+
+  await api.processDeletion(admin,op);
+
+  assert.ok(!h.calls.includes('auth'));
+  assert.ok(!h.calls.includes('storage'));
+  assert.ok(!h.calls.includes('cleanup_account_private_records'));
+  assert.ok(!h.calls.includes('onesignal'));
+  assert.ok(h.calls.includes('confirm_analytics_erasure'));
+  assert.equal(h.patches.at(-1).state,'completed');
+});
+
+test('failed analytics confirmation never reports completed deletion', async()=>{
+  const {h,api,admin,op}=harness();
+  h.analyticsState='required';
+  h.analyticsComplete=true;
+  op.attempts=1;
+
+  const rpc=admin.rpc;
+  admin.rpc=async(name,...args)=>{
+    if(name==='confirm_analytics_erasure')
+      return {error:{message:'fixture failure'}};
+    return rpc(name,...args);
+  };
+
+  await assert.rejects(
+    api.processDeletion(admin,op),
+    e=>e.code==='analytics_cleanup_failed'
+  );
+
+  assert.ok(op.account_removed_at);
+  assert.ok(!h.patches.some(p=>p.state==='completed'));
 });
