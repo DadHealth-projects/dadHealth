@@ -31,7 +31,6 @@ export async function sendRateLimitedNotification(args: {
   if (claimResult.error) throw claimResult.error;
   if (typeof claimResult.data !== "string" || !claimResult.data) {
     console.info("[notifications/delivery] Delivery skipped by rate limit", {
-      user: args.userId.slice(0, 8),
       type: args.type,
     });
     return "limited";
@@ -43,8 +42,6 @@ export async function sendRateLimitedNotification(args: {
   if (recheck.error) throw recheck.error;
   if (recheck.data !== claimId) return 'limited';
   console.info("[notifications/delivery] Sending claimed notification", {
-    claim: claimId.slice(0, 8),
-    user: args.userId.slice(0, 8),
     type: args.type,
   });
   const delivery = await sendOneSignalToExternalUserId({
@@ -63,10 +60,7 @@ export async function sendRateLimitedNotification(args: {
   }
 
   console.info("[notifications/delivery] Notification sent and recorded", {
-    claim: claimId.slice(0, 8),
-    user: args.userId.slice(0, 8),
     type: args.type,
-    providerMessage: delivery.id.slice(0, 8),
   });
 
   return "sent";

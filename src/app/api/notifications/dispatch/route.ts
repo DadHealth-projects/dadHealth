@@ -89,7 +89,6 @@ async function processPresentDadCompletions(admin: ReturnType<typeof createAdmin
       if (preferenceResult.error) throw preferenceResult.error;
       if (profileResult.data?.push_notifications_enabled !== true || preferenceResult.data?.enabled !== true) {
         console.info("[notifications/dispatch] Present Dad notification skipped by settings", {
-          user: session.user_id.slice(0, 8),
           masterEnabled: profileResult.data?.push_notifications_enabled === true,
           typeEnabled: preferenceResult.data?.enabled === true,
         });
@@ -117,7 +116,7 @@ async function processPresentDadCompletions(admin: ReturnType<typeof createAdmin
       sent++;
     } catch (error) {
       errors++;
-      console.error("[notifications/dispatch] Present Dad completion failed", { sessionId: session.id, error });
+      console.error("[notifications/dispatch] Present Dad completion failed", safeError(error));
       await admin.from("present_dad_sessions").update({ notification_attempted_at: null }).eq("id", session.id).is("notification_sent_at", null);
     }
   }
@@ -244,10 +243,7 @@ export async function GET(request: Request) {
         if (!due) continue;
 
         console.info("[notifications/dispatch] Notification is due", {
-          user: userId.slice(0, 8),
           type,
-          localDate,
-          localTime: localHHMM,
         });
 
         // Dynamic payload pieces for notifications that are currently due.
@@ -299,7 +295,7 @@ export async function GET(request: Request) {
           if (delivery === "sent") sent++;
           else skipped++;
         } catch (e) {
-          console.error("[notifications/dispatch] OneSignal send failed", { userId, type, e });
+          console.error("[notifications/dispatch] OneSignal send failed", { type, ...safeError(e) });
           errors++;
         }
         }
