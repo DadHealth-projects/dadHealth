@@ -8,34 +8,32 @@ import { erasePosthogOwner } from '@/lib/analytics/privacy';
 
 export async function processDeletion(admin: PrivacyAdmin, o: Operation) {
   const progress = { ...o.checkpoint };
-  if (!progress.analytics) {
-    // Durable exposure, never rollout flags, decides whether remote erasure is required.
-    const local = await admin.rpc('prepare_analytics_erasure', { p_owner: o.user_id });
-    if (local.error || !['draining', 'clear', 'required'].includes(local.data)) throw new PrivacyError('analytics_cleanup_failed');
+  // Drain analytics deliveries and preserve the erasure requirement
+  // before removing the authentication account.
+  if (!progress.analytics && !progress.analyticsPrepared) {
+    const local = await admin.rpc('prepare_analytics_erasure', {
+      p_owner: o.user_id,
+    });
+
+    if (local.error || !['draining', 'clear', 'required'].includes(local.data))
+      throw new PrivacyError('analytics_cleanup_failed');
+
     if (local.data === 'draining') {
-      if (o.attempts >= 8) throw new PrivacyError('analytics_cleanup_pending');
+      await checkpoint(admin, o, {
+        checkpoint: progress,
+        state: o.account_removed_at ? 'cleanup_pending' : 'queued',
+        attempts: Math.max(0, o.attempts - 1),
+        failure_code: 'analytics_cleanup_pending',
+        lease_token: null,
+        lease_until: null,
+        next_attempt_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      });
       return;
     }
-    if (local.data === 'required') {
-      const completed = await erasePosthogOwner(o.user_id, progress, async () => {
-        // Successful pagination is progress, not a failed provider attempt.
-        const attempts = Math.max(0, o.attempts - 1);
-        await checkpoint(admin, o, { checkpoint: progress, attempts });
-        o.attempts = attempts;
-      }, fetch,
-        async aliases => {
-          const result = await admin.rpc('analytics_identity_aliases_safe', { p_owner: o.user_id, p_aliases: aliases });
-          if (result.error) throw new PrivacyError('analytics_cleanup_identity_unavailable');
-          return result.data === true;
-        });
-      if (!completed) {
-        if (o.attempts >= 8) throw new PrivacyError('analytics_cleanup_pending');
-        return;
-      }
-      const confirmed = await admin.rpc('confirm_analytics_erasure', { p_owner: o.user_id });
-      if (confirmed.error) throw new PrivacyError('analytics_cleanup_failed');
-    }
-    progress.analytics = true;
+
+    progress.analyticsPrepared = true;
+    if (local.data === 'clear') progress.analytics = true;
+
     await checkpoint(admin, o, { checkpoint: progress });
   }
   if (!progress.external) {
@@ -117,6 +115,53 @@ export async function processDeletion(admin: PrivacyAdmin, o: Operation) {
       await checkpoint(admin, o, { checkpoint: progress });
     }
   }
+  // Auth removal does not imply remote analytics erasure.
+  // Retain the operation and its evidence until both projects are verified.
+  if (!progress.analytics) {
+    const completed = await erasePosthogOwner(
+      o.user_id,
+      progress,
+      async () => {
+        await checkpoint(admin, o, { checkpoint: progress });
+      },
+      fetch,
+      async aliases => {
+        const result = await admin.rpc('analytics_identity_aliases_safe', {
+          p_owner: o.user_id,
+          p_aliases: aliases,
+        });
+
+        if (result.error)
+          throw new PrivacyError('analytics_cleanup_identity_unavailable');
+
+        return result.data === true;
+      },
+    );
+
+    if (!completed) {
+      await checkpoint(admin, o, {
+        checkpoint: progress,
+        state: 'cleanup_pending',
+        attempts: Math.max(0, o.attempts - 1),
+        failure_code: 'analytics_cleanup_pending',
+        lease_token: null,
+        lease_until: null,
+        next_attempt_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      });
+      return;
+    }
+
+    const confirmed = await admin.rpc('confirm_analytics_erasure', {
+      p_owner: o.user_id,
+    });
+
+    if (confirmed.error)
+      throw new PrivacyError('analytics_cleanup_failed');
+
+    progress.analytics = true;
+    await checkpoint(admin, o, { checkpoint: progress });
+  }
+
   await checkpoint(admin, o, { state: 'completed', completed_at: new Date().toISOString(), checkpoint: {},
     destination: null, lease_token: null, lease_until: null, failure_code: null });
 }
