@@ -102,8 +102,7 @@ export async function POST(request: Request) {
 
     if (linkError || !tokenHash || linkData.user?.id !== deviceResult.data.user_id) {
       console.error("[auth/biometric/exchange] token generation failed", {
-        userId: deviceResult.data.user_id,
-        code: linkError?.code,
+        ...safeError(linkError),
       });
       return json({ code: "exchange_unavailable" }, 503);
     }

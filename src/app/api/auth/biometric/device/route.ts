@@ -46,8 +46,7 @@ export async function POST(request: Request) {
 
     if (error || !data?.id) {
       console.error("[auth/biometric/device] enrollment failed", {
-        userId: authData.user.id,
-        code: error?.code,
+        ...safeError(error),
       });
       return json({ code: "enrollment_unavailable" }, 503);
     }
@@ -83,8 +82,7 @@ export async function DELETE(request: Request) {
 
     if (error) {
       console.error("[auth/biometric/device] revocation failed", {
-        userId: authData.user.id,
-        code: error.code,
+        ...safeError(error),
       });
       return json({ code: "revocation_unavailable" }, 503);
     }
