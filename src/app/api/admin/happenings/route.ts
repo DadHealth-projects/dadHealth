@@ -1,5 +1,9 @@
 import { safeError } from '@/lib/safeError';
 import { cookies } from "next/headers";
+import {
+  ADMIN_SESSION_COOKIE,
+  verifyAdminSession,
+} from "@/lib/admin/session";
 import { NextResponse } from "next/server";
 import { createAdminSupabaseClient } from "@/utils/supabase/admin";
 import {
@@ -12,10 +16,11 @@ import {
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-async function verifyAdmin() {
-  const adminKey = process.env.ADMIN_SECRET_KEY;
-  if (!adminKey) return false;
-  return (await cookies()).get("admin_session")?.value === adminKey;
+async function verifyAdmin(): Promise<boolean> {
+  const cookieStore = await cookies();
+  return verifyAdminSession(
+    cookieStore.get(ADMIN_SESSION_COOKIE)?.value,
+  );
 }
 
 async function readJson(req: Request): Promise<{ ok: true; value: unknown } | { ok: false }> {
