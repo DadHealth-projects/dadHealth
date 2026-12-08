@@ -250,7 +250,7 @@ function getSyncDate(req: Request) {
 
 function isAuthorized(req: Request) {
   const secret = Deno.env.get("WEARABLE_SYNC_SECRET");
-  if (!secret) return true;
+  if (!secret) return false;
 
   const header = req.headers.get("authorization");
   return header === `Bearer ${secret}`;

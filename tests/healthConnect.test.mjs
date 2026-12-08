@@ -32,3 +32,56 @@ test('Health Connect remains outside the Garmin and Fitbit server cron', async (
   assert.match(wearableSync, /\.in\("provider", \["garmin", "fitbit"\]\)/);
   assert.doesNotMatch(wearableSync, /health_connect/);
 });
+
+test('Wearable sync authentication fails closed', async () => {
+  const { stripTypeScriptTypes } = await import('node:module');
+  const { runInNewContext } = await import('node:vm');
+  const wearableSync = await source('supabase/functions/wearable-sync/index.ts');
+
+  const guard = wearableSync.match(
+    /^function isAuthorized\(req: Request\) \{[\s\S]*?^\}/m
+  );
+
+  assert.ok(guard, 'Authentication guard must exist');
+
+  const cases = [
+    [undefined, undefined, false],
+    [undefined, 'Bearer synthetic-secret', false],
+    ['', undefined, false],
+    ['', 'Bearer synthetic-secret', false],
+    ['synthetic-secret', undefined, false],
+    ['synthetic-secret', 'Bearer incorrect', false],
+    ['synthetic-secret', 'synthetic-secret', false],
+    ['synthetic-secret', 'Bearer synthetic-secret', true],
+  ];
+
+  for (const [secret, header, expected] of cases) {
+    const authorize = runInNewContext(
+      stripTypeScriptTypes(guard[0]) + '\n isAuthorized;',
+      {
+        Deno: {
+          env: {
+            get(name) {
+              assert.equal(name, 'WEARABLE_SYNC_SECRET');
+              return secret;
+            },
+          },
+        },
+      }
+    );
+
+    const headers = new Headers();
+    if (header !== undefined) {
+      headers.set('authorization', header);
+    }
+
+    const request = new Request('https://example.invalid', { headers });
+
+    assert.equal(
+      authorize(request),
+      expected,
+      'Unexpected authorization result: ' +
+        JSON.stringify({ secret, header })
+    );
+  }
+});
