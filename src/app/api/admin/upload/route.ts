@@ -1,10 +1,6 @@
 import { safeError } from '@/lib/safeError';
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
-import {
-  ADMIN_SESSION_COOKIE,
-  verifyAdminSession,
-} from "@/lib/admin/session";
+import { verifyAdmin } from "@/lib/admin/guard";
 import { createClient } from "@supabase/supabase-js";
 import { randomUUID } from "crypto";
 
@@ -23,13 +19,6 @@ function getAdminSupabase() {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error("Supabase not configured");
   return createClient(url, key);
-}
-
-async function verifyAdmin(): Promise<boolean> {
-  const cookieStore = await cookies();
-  return verifyAdminSession(
-    cookieStore.get(ADMIN_SESSION_COOKIE)?.value,
-  );
 }
 
 export async function POST(req: Request) {
