@@ -1,10 +1,6 @@
 import { safeError } from '@/lib/safeError';
 import { randomUUID } from "crypto";
-import { cookies } from "next/headers";
-import {
-  ADMIN_SESSION_COOKIE,
-  verifyAdminSession,
-} from "@/lib/admin/session";
+import { verifyAdmin } from "@/lib/admin/guard";
 import { NextResponse } from "next/server";
 import { HAPPENING_IMAGE_BUCKET, happeningImagePath } from "@/lib/happenings";
 import { createAdminSupabaseClient } from "@/utils/supabase/admin";
@@ -15,13 +11,6 @@ const EXTENSIONS: Record<string, string> = {
   "image/png": "png",
   "image/webp": "webp",
 };
-
-async function verifyAdmin(): Promise<boolean> {
-  const cookieStore = await cookies();
-  return verifyAdminSession(
-    cookieStore.get(ADMIN_SESSION_COOKIE)?.value,
-  );
-}
 
 function hasValidSignature(bytes: Uint8Array, mime: string) {
   if (mime === "image/jpeg") return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
