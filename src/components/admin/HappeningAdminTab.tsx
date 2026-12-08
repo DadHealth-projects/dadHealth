@@ -1,5 +1,7 @@
 "use client";
 
+import { adminFetch } from "@/lib/admin/client";
+
 import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ImagePlus, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
@@ -53,20 +55,6 @@ const ghostButton =
 
 const dangerButton =
   "inline-flex min-h-11 items-center gap-1 rounded-full border border-destructive/40 px-3 py-2 text-xs font-bold uppercase tracking-wide text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-60";
-
-async function adminFetch(
-  path: string,
-  options: RequestInit = {},
-) {
-  return fetch(path, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers ?? {}),
-    },
-    credentials: "include",
-  });
-}
 
 async function responseError(
   response: Response,
@@ -189,6 +177,8 @@ export default function HappeningAdminTab() {
           body: JSON.stringify({ url }),
           credentials: "include",
           keepalive: true,
+        }).catch(() => {
+          // Best-effort cleanup during unmount.
         });
       }
     },
@@ -367,12 +357,11 @@ export default function HappeningAdminTab() {
 
       body.set("file", file);
 
-      const response = await fetch(
+      const response = await adminFetch(
         "/api/admin/happenings/upload",
         {
           method: "POST",
           body,
-          credentials: "include",
         },
       );
 
