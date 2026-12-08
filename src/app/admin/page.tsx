@@ -1,5 +1,11 @@
 "use client";
 
+import {
+  adminFetch,
+  ADMIN_AUTH_REJECTED_EVENT,
+  advanceAdminSessionGeneration,
+} from "@/lib/admin/client";
+
 import { useState, useCallback, useEffect } from "react";
 import {
   Ban,
@@ -188,20 +194,6 @@ interface Analytics {
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-
-async function adminFetch(
-  path: string,
-  options: RequestInit = {},
-): Promise<Response> {
-  return fetch(path, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers ?? {}),
-    },
-    credentials: "include",
-  });
-}
 
 async function adminErrorMessage(response: Response, fallback: string): Promise<string> {
   try {
@@ -705,10 +697,9 @@ function RecipesTab() {
     try {
       const fd = new FormData();
       fd.append("file", file);
-      const res = await fetch("/api/admin/upload", {
+      const res = await adminFetch("/api/admin/upload", {
         method: "POST",
         body: fd,
-        credentials: "include",
       });
       if (res.ok) {
         const { url } = await res.json();
@@ -2202,6 +2193,7 @@ const NAV_ITEMS: { id: Tab; label: string; icon: React.ReactNode }[] = [
 export default function AdminPage() {
   const [authState, setAuthState] = useState<"checking" | "authed" | "guest" | "unavailable">("checking");
   const [loggingOut, setLoggingOut] = useState(false);
+  const [reauthRequired, setReauthRequired] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>("analytics");
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -2231,6 +2223,32 @@ export default function AdminPage() {
     void checkSession();
   }, [checkSession]);
 
+  useEffect(() => {
+    if (authState !== "authed") return;
+
+    const handleRejectedSession = () => {
+      setReauthRequired(true);
+    };
+
+    window.addEventListener(
+      ADMIN_AUTH_REJECTED_EVENT,
+      handleRejectedSession,
+    );
+
+    return () => {
+      window.removeEventListener(
+        ADMIN_AUTH_REJECTED_EVENT,
+        handleRejectedSession,
+      );
+    };
+  }, [authState]);
+
+  const handleLogin = () => {
+    advanceAdminSessionGeneration();
+    setReauthRequired(false);
+    setAuthState("authed");
+  };
+
   const handleLogout = async () => {
     if (loggingOut) return;
 
@@ -2248,6 +2266,8 @@ export default function AdminPage() {
         return;
       }
 
+      advanceAdminSessionGeneration();
+      setReauthRequired(false);
       setAuthState("guest");
     } catch {
       setLogoutError("Could not sign out. Please try again.");
@@ -2283,7 +2303,7 @@ export default function AdminPage() {
   }
 
   if (authState === "guest") {
-    return <LoginScreen onLogin={() => setAuthState("authed")} />;
+    return <LoginScreen onLogin={handleLogin} />;
   }
 
   const renderTab = () => {
@@ -2304,7 +2324,21 @@ export default function AdminPage() {
   const activeNav = NAV_ITEMS.find((n) => n.id === activeTab);
 
   return (
-    <div className="min-h-screen bg-background flex">
+    <>
+      {reauthRequired && (
+        <div>
+          <p role="alert" className="px-4 pt-6 text-center text-sm text-muted-foreground">
+            Please sign in again. Your current draft is preserved.
+            Review and retry any unsuccessful changes after signing in.
+          </p>
+          <LoginScreen onLogin={handleLogin} />
+        </div>
+      )}
+      <div
+        className="min-h-screen bg-background flex"
+        hidden={reauthRequired}
+        style={reauthRequired ? { display: "none" } : undefined}
+      >
       {/* Sidebar overlay (mobile) */}
       {sidebarOpen && (
         <div
@@ -2398,6 +2432,7 @@ export default function AdminPage() {
           {renderTab()}
         </main>
       </div>
-    </div>
+      </div>
+    </>
   );
 }
