@@ -1,5 +1,5 @@
 import "server-only";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import jwt from "jsonwebtoken";
 
 export const ADMIN_SESSION_COOKIE = "admin_session";
@@ -27,7 +27,12 @@ function getConfig() {
     return null;
   }
 
-  return { masterKey, signingKey };
+  const sessionSigningKey = createHmac("sha256", signingKey)
+    .update("admin-session-signing-v1\0", "utf8")
+    .update(masterKey, "utf8")
+    .digest();
+
+  return { masterKey, signingKey: sessionSigningKey };
 }
 
 export function isAdminAuthConfigured(): boolean {

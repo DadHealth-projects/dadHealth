@@ -5,10 +5,16 @@ import { runInNewContext } from 'node:vm';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
 import jwt from 'jsonwebtoken';
+import { createHmac } from 'node:crypto';
 
 const require = createRequire(import.meta.url);
 const masterKey = 'synthetic-admin-master-key';
 const signingKey = 'synthetic-session-signing-key-for-tests-only';
+
+const derivedSigningKey = createHmac('sha256', signingKey)
+  .update('admin-session-signing-v1\0', 'utf8')
+  .update(masterKey, 'utf8')
+  .digest();
 
 async function loadSession(overrides = {}) {
   const source = await readFile(
@@ -68,7 +74,7 @@ test('admin session is signed, separate from master key and expires in eight hou
   assert.notEqual(token, masterKey);
   assert.equal(token.includes(masterKey), false);
 
-  const payload = jwt.verify(token, signingKey, {
+  const payload = jwt.verify(token, derivedSigningKey, {
     algorithms: ['HS256'],
   });
 
@@ -97,34 +103,73 @@ test('admin session rejects missing, malformed, legacy and tampered credentials'
 test('admin session rejects expired, wrong-purpose and incorrectly signed tokens', async () => {
   const session = await loadSession();
 
+  const now = Math.floor(Date.now() / 1000);
+
+  const valid = jwt.sign(
+    { purpose: 'admin_session', iat: now },
+    derivedSigningKey,
+    { algorithm: 'HS256', expiresIn: 28800 },
+  );
+
+  assert.equal(session.verifyAdminSession(valid), true);
+
   const tokens = [
-    jwt.sign({ purpose: 'admin_session' }, signingKey, {
-      expiresIn: -1,
-    }),
-    jwt.sign({ purpose: 'other' }, signingKey, {
-      expiresIn: 3600,
-    }),
-    jwt.sign({ purpose: 'admin_session' }, 'wrong-signing-key', {
-      expiresIn: 3600,
-    }),
-    jwt.sign({ purpose: 'admin_session' }, signingKey),
-    jwt.sign({ purpose: 'admin_session' }, signingKey, {
-      algorithm: 'HS384',
-      expiresIn: 3600,
-    }),
-    jwt.sign({
+    ['expired', jwt.sign({
       purpose: 'admin_session',
-      iat: Math.floor(Date.now() / 1000) + 3600,
+      iat: now - 28860,
+    }, derivedSigningKey, {
+      algorithm: 'HS256',
+      expiresIn: 28800,
+    })],
+    ['wrong purpose', jwt.sign({
+      purpose: 'other',
+      iat: now,
+    }, derivedSigningKey, {
+      expiresIn: 28800,
+    })],
+    ['wrong signature', jwt.sign({
+      purpose: 'admin_session',
+      iat: now,
+    }, 'wrong-signing-key', {
+      expiresIn: 28800,
+    })],
+    ['missing expiry', jwt.sign({
+      purpose: 'admin_session',
+      iat: now,
+    }, derivedSigningKey)],
+    ['unsupported algorithm', jwt.sign({
+      purpose: 'admin_session',
+      iat: now,
+    }, derivedSigningKey, {
+      algorithm: 'HS384',
+      expiresIn: 28800,
+    })],
+    ['future issued', jwt.sign({
+      purpose: 'admin_session',
+      iat: now + 3600,
+    }, derivedSigningKey, {
+      expiresIn: 28800,
+    })],
+    ['excessive lifetime', jwt.sign({
+      purpose: 'admin_session',
+      iat: now,
+    }, derivedSigningKey, {
+      expiresIn: 57600,
+    })],
+    ['previous signing scheme', jwt.sign({
+      purpose: 'admin_session',
+      iat: now,
     }, signingKey, {
       expiresIn: 28800,
-    }),
-    jwt.sign({ purpose: 'admin_session' }, signingKey, {
-      expiresIn: 57600,
-    }),
+    })],
   ];
 
-  for (const token of tokens) {
-    assert.equal(session.verifyAdminSession(token), false);
+  for (const [scenario, token] of tokens) {
+    assert.equal(
+      session.verifyAdminSession(token),
+      false,
+      scenario,
+    );
   }
 });
 
@@ -335,9 +380,12 @@ test('admin session endpoint rejects legacy, expired and invalid cookies', async
   const { route, state } = await loadAuthRoute();
 
   const expired = jwt.sign(
-    { purpose: 'admin_session' },
-    signingKey,
-    { expiresIn: -1 },
+    {
+      purpose: 'admin_session',
+      iat: Math.floor(Date.now() / 1000) - 28860,
+    },
+    derivedSigningKey,
+    { algorithm: 'HS256', expiresIn: 28800 },
   );
 
   for (const cookie of [
@@ -540,4 +588,34 @@ test('session checks and logout do not consume login attempts', async () => {
 
   assert.equal(after.status, 401);
   assert.equal(state.rateCalls, 1);
+});
+
+test('rotating the master credential invalidates previous sessions', async () => {
+  const original = await loadSession();
+
+  const newMasterKey = 'rotated-synthetic-admin-master-key';
+
+  const rotated = await loadSession({
+    ADMIN_SECRET_KEY: newMasterKey,
+  });
+
+  const oldToken = original.createAdminSession();
+  const newToken = rotated.createAdminSession();
+
+  assert.equal(original.verifyAdminSession(oldToken), true);
+  assert.equal(rotated.verifyAdminKey(masterKey), false);
+  assert.equal(rotated.verifyAdminKey(newMasterKey), true);
+  assert.equal(rotated.verifyAdminSession(newToken), true);
+
+  assert.equal(
+    rotated.verifyAdminSession(oldToken),
+    false,
+    'Master credential rotation must invalidate old sessions',
+  );
+
+  assert.equal(
+    original.verifyAdminSession(newToken),
+    false,
+    'Sessions issued under the new credential must reject the old configuration',
+  );
 });
