@@ -9,7 +9,27 @@ test("Dad Dates admin API isolates official rows for every management operation"
   const route = await read("src/app/api/admin/[resource]/route.ts");
   const admin = route.slice(route.indexOf("export async function GET"));
 
-  assert.match(route, /async function verifyAdmin\(\)[\s\S]*?return session === adminKey/);
+  assert.doesNotMatch(route, /ADMIN_SECRET_KEY|session === adminKey/);
+
+  for (const method of ["GET", "POST", "PATCH", "DELETE"]) {
+    const start = admin.indexOf("export async function " + method + "(");
+    assert.ok(start >= 0, "Missing admin handler: " + method);
+
+    const remaining = admin.slice(start);
+    const next = remaining.indexOf("export async function ", 1);
+    const handler = next === -1 ? remaining : remaining.slice(0, next);
+
+    const directGuard =
+      /if\s*\(\s*!\s*\(?\s*await verifyAdmin\(\)\s*\)?\s*\)\s*\{?\s*return NextResponse\.json\([^;]*?status:\s*403/;
+
+    const assignedGuard =
+      /const\s+(\w+)\s*=\s*await verifyAdmin\(\);\s*if\s*\(\s*!\1\s*\)\s*\{?\s*return NextResponse\.json\([^;]*?status:\s*403/;
+
+    assert.ok(
+      directGuard.test(handler) || assignedGuard.test(handler),
+      method + " must reject unauthorized administrator requests",
+    );
+  }
   assert.match(admin, /case "dad_dates": \{[\s\S]*?\.from\("dad_dates"\)[\s\S]*?\.eq\("source", "admin"\)[\s\S]*?\.is\("user_id", null\)/);
   assert.match(admin, /\.insert\(\{ \.\.\.parsed\.value, source: "admin", user_id: null \}\)/);
 
