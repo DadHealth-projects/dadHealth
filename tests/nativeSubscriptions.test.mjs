@@ -250,10 +250,37 @@ test('feedback API uses authenticated ownership, receipt-only response, safe con
  '@/lib/native-subscriptions/cancellation':cancellation,'@/lib/native-subscriptions/route-response':{nativeSubscriptionErrorResponse:()=>({status:503})}});
  const request={json:async()=>({...feedbackInput,userId:'attacker'})};
  const validSession=session.createAdminSession();
- const expiredSession=jwt.sign(
-  {purpose:'admin_session',iat:Math.floor(Date.now()/1000)-28801},
+ const {createHmac}=await import('node:crypto');
+ const derivedSigningKey=createHmac(
+  'sha256',
   'synthetic-admin-session-signing-key-for-tests',
+ )
+  .update('admin-session-signing-v1\0','utf8')
+  .update('test-admin','utf8')
+  .digest();
+
+ const validPayload=jwt.verify(validSession,derivedSigningKey,{
+  algorithms:['HS256'],
+ });
+ assert.equal(validPayload.purpose,'admin_session');
+ assert.equal(validPayload.exp-validPayload.iat,28800);
+
+ const expiredSession=jwt.sign(
+  {purpose:'admin_session',iat:Math.floor(Date.now()/1000)-28860},
+  derivedSigningKey,
   {algorithm:'HS256',expiresIn:28800},
+ );
+
+ const expiredPayload=jwt.verify(expiredSession,derivedSigningKey,{
+  algorithms:['HS256'],
+  ignoreExpiration:true,
+ });
+ assert.equal(expiredPayload.purpose,'admin_session');
+ assert.equal(expiredPayload.exp-expiredPayload.iat,28800);
+ assert.ok(expiredPayload.exp<Math.floor(Date.now()/1000));
+ assert.throws(
+  ()=>jwt.verify(expiredSession,derivedSigningKey,{algorithms:['HS256']}),
+  {name:'TokenExpiredError'},
  );
  const parts=validSession.split('.');
  parts[2]=(parts[2][0]==='A'?'B':'A')+parts[2].slice(1);
