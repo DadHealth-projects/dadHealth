@@ -2200,20 +2200,60 @@ const NAV_ITEMS: { id: Tab; label: string; icon: React.ReactNode }[] = [
 // ── Main Admin Page ───────────────────────────────────────────────────────────
 
 export default function AdminPage() {
-  const [authState, setAuthState] = useState<"checking" | "authed" | "guest">("checking");
+  const [authState, setAuthState] = useState<"checking" | "authed" | "guest" | "unavailable">("checking");
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<Tab>("analytics");
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  // Verify existing cookie on mount — only show login if there is no valid session
-  useEffect(() => {
-    fetch("/api/admin/auth", { credentials: "include" })
-      .then((r) => setAuthState(r.ok ? "authed" : "guest"))
-      .catch(() => setAuthState("guest"));
+  const checkSession = useCallback(async () => {
+    setAuthState("checking");
+
+    try {
+      const response = await fetch("/api/admin/auth", {
+        credentials: "include",
+        cache: "no-store",
+      });
+
+      if (response.ok) {
+        setAuthState("authed");
+      } else if (response.status === 401) {
+        setAuthState("guest");
+      } else {
+        setAuthState("unavailable");
+      }
+    } catch {
+      setAuthState("unavailable");
+    }
   }, []);
 
+  useEffect(() => {
+    void checkSession();
+  }, [checkSession]);
+
   const handleLogout = async () => {
-    await fetch("/api/admin/auth", { method: "DELETE", credentials: "include" });
-    setAuthState("guest");
+    if (loggingOut) return;
+
+    setLoggingOut(true);
+    setLogoutError(null);
+
+    try {
+      const response = await fetch("/api/admin/auth", {
+        method: "DELETE",
+        credentials: "include",
+      });
+
+      if (!response.ok) {
+        setLogoutError("Could not sign out. Please try again.");
+        return;
+      }
+
+      setAuthState("guest");
+    } catch {
+      setLogoutError("Could not sign out. Please try again.");
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   if (authState === "checking") {
@@ -2222,6 +2262,21 @@ export default function AdminPage() {
         <div className="flex items-center gap-2 text-muted-foreground">
           <Shield className="h-5 w-5 text-primary animate-pulse" />
           <span className="text-sm">Verifying session…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (authState === "unavailable") {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center px-4">
+        <div className="w-full max-w-sm space-y-4 text-center">
+          <p role="alert" className="text-sm text-muted-foreground">
+            Your session could not be verified. Please try again.
+          </p>
+          <button type="button" onClick={checkSession} className={btnPrimary}>
+            Try again
+          </button>
         </div>
       </div>
     );
@@ -2304,11 +2359,17 @@ export default function AdminPage() {
           <button
             type="button"
             onClick={handleLogout}
+            disabled={loggingOut}
             className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
           >
             <LogOut className="h-4 w-4" />
-            Sign out
+            {loggingOut ? "Signing out..." : "Sign out"}
           </button>
+          {logoutError && (
+            <p role="alert" className="mt-2 text-xs text-destructive">
+              {logoutError}
+            </p>
+          )}
         </div>
       </aside>
 
