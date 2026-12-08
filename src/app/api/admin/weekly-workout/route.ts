@@ -1,6 +1,10 @@
 import { safeError } from '@/lib/safeError';
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import {
+  ADMIN_SESSION_COOKIE,
+  verifyAdminSession,
+} from "@/lib/admin/session";
 import { createClient } from "@supabase/supabase-js";
 
 function getAdminSupabase() {
@@ -11,10 +15,10 @@ function getAdminSupabase() {
 }
 
 async function verifyAdmin(): Promise<boolean> {
-  const adminKey = process.env.ADMIN_SECRET_KEY;
-  if (!adminKey) return false;
   const cookieStore = await cookies();
-  return cookieStore.get("admin_session")?.value === adminKey;
+  return verifyAdminSession(
+    cookieStore.get(ADMIN_SESSION_COOKIE)?.value,
+  );
 }
 
 export async function GET() {
