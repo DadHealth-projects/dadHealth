@@ -1,9 +1,5 @@
 import { NextResponse } from 'next/server';
-import { cookies } from 'next/headers';
-import {
-  ADMIN_SESSION_COOKIE,
-  verifyAdminSession,
-} from '@/lib/admin/session';
+import { verifyAdmin } from '@/lib/admin/guard';
 import { createAdminSupabaseClient } from '@/utils/supabase/admin';
 import { authenticateNativeSubscriptionRequest } from '@/lib/native-subscriptions/auth';
 import { parseFeedback } from '@/lib/native-subscriptions/cancellation';
@@ -27,8 +23,7 @@ export async function POST(request: Request) {
 }
 // Reuse the existing Dad Health admin-session authorization. No ordinary-user read API.
 export async function GET() {
-  const cookieStore = await cookies();
-  if (!verifyAdminSession(cookieStore.get(ADMIN_SESSION_COOKIE)?.value)) {
+  if (!(await verifyAdmin())) {
     return NextResponse.json({ error: 'Administrator required' }, { status: 403 });
   }
   try {

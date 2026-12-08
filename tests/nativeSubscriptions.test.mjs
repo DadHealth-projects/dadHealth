@@ -231,11 +231,20 @@ test('feedback API uses authenticated ownership, receipt-only response, safe con
   'jsonwebtoken':jwt,
  });
  let loggedIn=true,cookie='ordinary',calls=[],rpcError=null,adminReads=0;
+ const guard=await load('src/lib/admin/guard.ts',{
+  'server-only':{},
+  './session':session,
+  'next/headers':{
+   cookies:async()=>({
+    get:name=>name==='admin_session'&&cookie!==undefined
+     ?{value:cookie}:undefined,
+   }),
+  },
+ });
  const admin={rpc:async(name,args)=>{calls.push([name,args]);return {data:null,error:rpcError};},from(table){assert.equal(table,'subscription_cancellation_feedback');return {select(columns){assert.equal(columns,'request_id,subscription_id,reason,details,submitted_at,retain_until');return this;},gt(){return this;},order(){return this;},limit:async()=>({data:[{request_id:feedbackInput.id}],error:null})};}};
  const route=await load('src/app/api/native-subscriptions/cancellation-feedback/route.ts',{
  'next/server':{NextResponse:{json:(body,options={})=>({body,status:options.status??200,headers:options.headers})}},
- 'next/headers':{cookies:async()=>({get:name=>name==='admin_session'&&cookie!==undefined?{value:cookie}:undefined})},
- '@/lib/admin/session':session,
+ '@/lib/admin/guard':guard,
  '@/utils/supabase/admin':{createAdminSupabaseClient:()=>{adminReads++;return admin;}},
  '@/lib/native-subscriptions/auth':{authenticateNativeSubscriptionRequest:async()=>loggedIn?{user:{id:'owner'},admin}:null},
  '@/lib/native-subscriptions/cancellation':cancellation,'@/lib/native-subscriptions/route-response':{nativeSubscriptionErrorResponse:()=>({status:503})}});
