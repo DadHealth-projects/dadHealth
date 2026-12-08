@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { consumeAdminLoginRateLimit } from "@/lib/admin/rate-limit";
 import {
   ADMIN_SESSION_COOKIE,
   ADMIN_SESSION_TTL_SECONDS,
@@ -41,6 +42,33 @@ export async function POST(req: Request) {
     return NextResponse.json(
       { error: "Admin access is not configured" },
       { status: 503 },
+    );
+  }
+
+  let rateLimit;
+
+  try {
+    rateLimit = await consumeAdminLoginRateLimit(req);
+  } catch {
+    return NextResponse.json(
+      { error: "Administrator login temporarily unavailable" },
+      {
+        status: 503,
+        headers: { "Cache-Control": "private, no-store" },
+      },
+    );
+  }
+
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: "Too many login attempts. Please try again later." },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(rateLimit.retryAfterSeconds),
+          "Cache-Control": "private, no-store",
+        },
+      },
     );
   }
 

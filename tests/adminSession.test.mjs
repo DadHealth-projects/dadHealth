@@ -173,7 +173,7 @@ test('rotating the signing secret invalidates previous sessions', async () => {
   );
 });
 
-async function loadAuthRoute(overrides = {}) {
+async function loadAuthRoute(overrides = {}, rateOptions = {}) {
   const session = await loadSession(overrides);
   const source = await readFile(
     new URL('../src/app/api/admin/auth/route.ts', import.meta.url),
@@ -193,6 +193,8 @@ async function loadAuthRoute(overrides = {}) {
     options: undefined,
     writes: 0,
     deletes: 0,
+    rateCalls: 0,
+    keyChecks: 0,
   };
 
   const cookieStore = {
@@ -226,7 +228,27 @@ async function loadAuthRoute(overrides = {}) {
     'next/headers': {
       cookies: async () => cookieStore,
     },
-    '@/lib/admin/session': session,
+    '@/lib/admin/session': {
+      ...session,
+      verifyAdminKey(value) {
+        state.keyChecks++;
+        return session.verifyAdminKey(value);
+      },
+    },
+    '@/lib/admin/rate-limit': {
+      async consumeAdminLoginRateLimit() {
+        state.rateCalls++;
+
+        if (rateOptions.fail) {
+          throw new Error('Synthetic rate-limit failure');
+        }
+
+        return rateOptions.result ?? {
+          allowed: true,
+          retryAfterSeconds: 0,
+        };
+      },
+    },
   };
 
   const exports = {};
@@ -359,4 +381,163 @@ test('admin logout removes the browser session and subsequent access is denied',
   assert.equal(state.deletes, 1);
   assert.equal(state.cookie, undefined);
   assert.equal((await route.GET()).status, 401);
+});
+
+
+test('rate-limited login never parses credentials or issues a session', async () => {
+  const { route, state } = await loadAuthRoute({}, {
+    result: {
+      allowed: false,
+      retryAfterSeconds: 300,
+    },
+  });
+
+  let bodyReads = 0;
+
+  const response = await route.POST({
+    async json() {
+      bodyReads++;
+      return { key: 'unused' };
+    },
+  });
+
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get('Retry-After'), '300');
+  assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+  assert.equal(state.rateCalls, 1);
+  assert.equal(bodyReads, 0);
+  assert.equal(state.keyChecks, 0);
+  assert.equal(state.writes, 0);
+  assert.equal(state.cookie, undefined);
+});
+
+test('rate-limit failure returns 503 without processing credentials', async () => {
+  const { route, state } = await loadAuthRoute({}, {
+    fail: true,
+  });
+
+  let bodyReads = 0;
+
+  const response = await route.POST({
+    async json() {
+      bodyReads++;
+      return { key: 'unused' };
+    },
+  });
+
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+  assert.equal(state.rateCalls, 1);
+  assert.equal(bodyReads, 0);
+  assert.equal(state.keyChecks, 0);
+  assert.equal(state.writes, 0);
+
+  const body = await response.json();
+
+  assert.equal(
+    body.error,
+    'Administrator login temporarily unavailable',
+  );
+});
+
+test('malformed login consumes one attempt without verifying credentials', async () => {
+  const { route, state } = await loadAuthRoute();
+
+  const request = new Request(
+    'https://example.test/api/admin/auth',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{invalid-json',
+    },
+  );
+
+  const response = await route.POST(request);
+
+  assert.equal(response.status, 400);
+  assert.equal(state.rateCalls, 1);
+  assert.equal(state.keyChecks, 0);
+  assert.equal(state.writes, 0);
+});
+
+test('incorrect credentials consume exactly one login attempt', async () => {
+  const { route, state } = await loadAuthRoute();
+
+  const response = await route.POST(
+    loginRequest({ key: 'incorrect-synthetic-key' }),
+  );
+
+  assert.equal(response.status, 401);
+  assert.equal(state.rateCalls, 1);
+  assert.equal(state.keyChecks, 1);
+  assert.equal(state.writes, 0);
+});
+
+test('allowed login checks the rate limit before reading credentials', async () => {
+  const { route, state } = await loadAuthRoute();
+
+  let bodyReads = 0;
+
+  const response = await route.POST({
+    async json() {
+      assert.equal(state.rateCalls, 1);
+      assert.equal(state.keyChecks, 0);
+      bodyReads++;
+
+      return { key: 'synthetic-admin-master-key' };
+    },
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(bodyReads, 1);
+  assert.equal(state.rateCalls, 1);
+  assert.equal(state.keyChecks, 1);
+  assert.equal(state.writes, 1);
+});
+
+test('missing authentication configuration avoids rate-limit access', async () => {
+  const { route, state } = await loadAuthRoute({
+    ADMIN_SESSION_SECRET: undefined,
+  });
+
+  const response = await route.POST(
+    loginRequest({ key: 'synthetic-admin-master-key' }),
+  );
+
+  assert.equal(response.status, 503);
+  assert.equal(state.rateCalls, 0);
+  assert.equal(state.keyChecks, 0);
+  assert.equal(state.writes, 0);
+});
+
+test('session checks and logout do not consume login attempts', async () => {
+  const { route, state } = await loadAuthRoute();
+
+  const before = await route.GET();
+
+  assert.equal(before.status, 401);
+  assert.equal(state.rateCalls, 0);
+
+  const login = await route.POST(
+    loginRequest({ key: 'synthetic-admin-master-key' }),
+  );
+
+  assert.equal(login.status, 200);
+  assert.equal(state.rateCalls, 1);
+
+  const authenticated = await route.GET();
+
+  assert.equal(authenticated.status, 200);
+  assert.equal(state.rateCalls, 1);
+
+  const logout = await route.DELETE();
+
+  assert.equal(logout.status, 200);
+  assert.equal(state.rateCalls, 1);
+  assert.equal(state.deletes, 1);
+
+  const after = await route.GET();
+
+  assert.equal(after.status, 401);
+  assert.equal(state.rateCalls, 1);
 });
