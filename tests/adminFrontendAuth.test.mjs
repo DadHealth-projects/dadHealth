@@ -11,6 +11,10 @@ const dom = new JSDOM(
   { url: 'https://example.test/admin' },
 );
 
+if (typeof dom.window.HTMLElement.prototype.scrollIntoView !== 'function') {
+  dom.window.HTMLElement.prototype.scrollIntoView = function () {};
+}
+
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 globalThis.HTMLElement = dom.window.HTMLElement;
@@ -110,6 +114,9 @@ function loadPage(authHandler, resourceHandler) {
     fetch,
     window: dom.window,
     document: dom.window.document,
+    confirm: () => true,
+    setTimeout,
+    clearTimeout,
     console,
     require(name) {
       if (name === '@/lib/admin/client') {
@@ -737,3 +744,714 @@ test('delayed previous-session rejection does not reopen dashboard recovery', as
     resolveDelayed(response(503));
   }
 });
+
+
+async function openWriteRegressionTab(view, name) {
+  await React.act(async () => {
+    await Promise.resolve();
+  });
+
+  await view.findByRole('button', { name: 'Sign out' });
+
+  await React.act(async () => {
+    fireEvent.click(view.getByRole('button', { name }));
+  });
+}
+
+const syntheticModerationPost = {
+  id: 'synthetic-post-id',
+  user_id: 'synthetic-user-id',
+  content: 'Synthetic moderation regression post',
+  tag: 'general',
+  anonymous: false,
+  author_name: 'Synthetic author',
+};
+
+for (const action of [
+  {
+    label: 'Delete post',
+    path: '/api/admin/posts',
+    id: syntheticModerationPost.id,
+  },
+  {
+    label: 'Ban user',
+    path: '/api/admin/users',
+    id: syntheticModerationPost.user_id,
+  },
+]) {
+  test('failed-write: rejected ' + action.label + ' preserves moderation record', async () => {
+    let attempts = 0;
+
+    const { view } = loadPage(
+      () => response(200, { ok: true }),
+      (path, method, options) => {
+        if (method === 'GET') {
+          return path === '/api/admin/posts'
+            ? response(200, [syntheticModerationPost])
+            : response(503);
+        }
+
+        assert.equal(path, action.path);
+        assert.equal(method, 'DELETE');
+        assert.equal(JSON.parse(options.body).id, action.id);
+        attempts += 1;
+
+        return response(500, {
+          error: 'Synthetic moderation rejection',
+        });
+      },
+    );
+
+    await openWriteRegressionTab(view, /^moderation$/i);
+    await view.findByText(syntheticModerationPost.content);
+
+    fireEvent.click(
+      view.getByRole('button', { name: action.label }),
+    );
+
+    await view.findByText('Synthetic moderation rejection');
+
+    assert.ok(view.getByText(syntheticModerationPost.content));
+    assert.equal(
+      view.getByRole('button', { name: action.label }).disabled,
+      false,
+    );
+    assert.equal(attempts, 1);
+  });
+}
+
+for (const failure of ['http', 'network']) {
+  test('failed-write: therapist ' + failure + ' failure preserves draft', async () => {
+    let attempts = 0;
+
+    const { view } = loadPage(
+      () => response(200, { ok: true }),
+      (path, method, options) => {
+        if (method === 'GET') {
+          return path === '/api/admin/therapists'
+            ? response(200, [])
+            : response(503);
+        }
+
+        assert.equal(path, '/api/admin/therapists');
+        assert.equal(method, 'POST');
+
+        const payload = JSON.parse(options.body);
+        assert.equal(payload.name, 'Synthetic therapist draft');
+        assert.equal(payload.spec, 'Synthetic specialisation');
+
+        attempts += 1;
+
+        if (failure === 'network') {
+          throw new Error('Synthetic network failure');
+        }
+
+        return response(500, {
+          error: 'Synthetic therapist rejection',
+        });
+      },
+    );
+
+    await openWriteRegressionTab(view, /^therapists$/i);
+
+    fireEvent.click(
+      await view.findByRole('button', { name: /add therapist/i }),
+    );
+
+    const nameInput = view.getByPlaceholderText('Dr. Jane Smith');
+    const specInput = view.getByPlaceholderText(
+      /men.s mental health, CBT/i,
+    );
+
+    fireEvent.change(nameInput, {
+      target: { value: 'Synthetic therapist draft' },
+    });
+
+    fireEvent.change(specInput, {
+      target: { value: 'Synthetic specialisation' },
+    });
+
+    fireEvent.click(
+      view.getByRole('button', { name: /^save$/i }),
+    );
+
+    const error = await view.findByRole('alert');
+
+    if (failure === 'http') {
+      assert.match(error.textContent, /Synthetic therapist rejection/);
+    } else {
+      assert.match(error.textContent, /therapist/i);
+    }
+
+    assert.equal(nameInput.isConnected, true);
+    assert.equal(nameInput.value, 'Synthetic therapist draft');
+    assert.equal(specInput.value, 'Synthetic specialisation');
+    assert.equal(
+      view.getByRole('button', { name: /^save$/i }).disabled,
+      false,
+    );
+    assert.equal(attempts, 1);
+  });
+}
+
+for (const failure of ['http', 'network']) {
+  test('failed-write: recipe ' + failure + ' failure reports error and preserves draft', async () => {
+    let attempts = 0;
+
+    const { view } = loadPage(
+      () => response(200, { ok: true }),
+      (path, method, options) => {
+        if (method === 'GET') {
+          return recipeReadResponse(path);
+        }
+
+        assert.equal(path, '/api/admin/recipes');
+        assert.equal(method, 'POST');
+        assert.equal(
+          JSON.parse(options.body).title,
+          'Synthetic recipe draft',
+        );
+
+        attempts += 1;
+
+        if (failure === 'network') {
+          throw new Error('Synthetic network failure');
+        }
+
+        return response(500, {
+          error: 'Synthetic recipe rejection',
+        });
+      },
+    );
+
+    await openRecipeDraft(view);
+
+    fireEvent.click(
+      view.getByRole('button', { name: 'Save Recipe' }),
+    );
+
+    const error = await view.findByRole('alert');
+
+    if (failure === 'http') {
+      assert.match(error.textContent, /Synthetic recipe rejection/);
+    } else {
+      assert.match(error.textContent, /recipe/i);
+    }
+
+    assert.equal(
+      view.getByPlaceholderText('Recipe title').value,
+      'Synthetic recipe draft',
+    );
+    assert.equal(
+      view.getByPlaceholderText('Short description').value,
+      'Unsaved synthetic description',
+    );
+    assert.equal(
+      view.getByRole('button', { name: 'Save Recipe' }).disabled,
+      false,
+    );
+    assert.equal(attempts, 1);
+  });
+}
+
+
+async function openWorkoutWriteDraft(view) {
+  await openWriteRegressionTab(view, /^workouts$/i);
+
+  fireEvent.click(
+    await view.findByRole('button', { name: 'Add Workout' }),
+  );
+
+  const title = view.getByText('Title *')
+    .parentElement.querySelector('input');
+
+  const exercises = view.getByPlaceholderText(/Push-up/);
+
+  fireEvent.change(title, {
+    target: { value: 'Synthetic workout draft' },
+  });
+
+  fireEvent.change(exercises, {
+    target: {
+      value: 'Push-up | 3 | 10 reps | 45 sec | chest | Incline push-up',
+    },
+  });
+
+  return [title, exercises];
+}
+
+async function openExpertWriteDraft(view) {
+  await openWriteRegressionTab(view, /expert/i);
+
+  fireEvent.click(
+    await view.findByRole('button', { name: 'New Event' }),
+  );
+
+  const title = view.getByPlaceholderText(/Live Q&A/);
+  const expert = view.getByPlaceholderText('Dr. Jane Smith');
+  const date = view.container.querySelector('input[type="datetime-local"]');
+
+  assert.ok(date);
+
+  fireEvent.change(title, {
+    target: { value: 'Synthetic expert event' },
+  });
+
+  fireEvent.change(expert, {
+    target: { value: 'Synthetic expert' },
+  });
+
+  fireEvent.change(date, {
+    target: { value: '2027-01-15T18:00' },
+  });
+
+  return [title, expert, date];
+}
+
+for (const scenario of [
+  {
+    name: 'workout',
+    path: '/api/admin/workouts',
+    title: 'Synthetic workout draft',
+    button: 'Save Workout',
+    openDraft: openWorkoutWriteDraft,
+  },
+  {
+    name: 'expert event',
+    path: '/api/admin/expert_events',
+    title: 'Synthetic expert event',
+    button: 'Save Event',
+    openDraft: openExpertWriteDraft,
+  },
+]) {
+  for (const outcome of ['http', 'network', 'success']) {
+    test(
+      'write-control: ' + scenario.name + ' ' + outcome,
+      async () => {
+        let attempts = 0;
+        let reads = 0;
+
+        const { view } = loadPage(
+          () => response(200, { ok: true }),
+          (path, method, options) => {
+            if (method === 'GET') {
+              if (path === scenario.path) {
+                reads += 1;
+                return response(200, []);
+              }
+
+              if (path === '/api/admin/weekly-workout') {
+                return response(200, []);
+              }
+
+              return response(503);
+            }
+
+            assert.equal(path, scenario.path);
+            assert.equal(method, 'POST');
+
+            const payload = JSON.parse(options.body);
+            assert.equal(payload.title, scenario.title);
+
+            if (scenario.name === 'workout') {
+              assert.equal(payload.exercises.length, 1);
+              assert.equal(payload.exercises[0].name, 'Push-up');
+            } else {
+              assert.equal(payload.expert_name, 'Synthetic expert');
+              assert.equal(payload.event_date, '2027-01-15T18:00');
+            }
+
+            attempts += 1;
+
+            if (outcome === 'network') {
+              throw new Error('Synthetic network failure');
+            }
+
+            if (outcome === 'http') {
+              return response(500, {
+                error: 'Synthetic write rejection',
+              });
+            }
+
+            return response(200, { ok: true });
+          },
+        );
+
+        const fields = await scenario.openDraft(view);
+        const originalValues = fields.map(field => field.value);
+        const initialReads = reads;
+
+        assert.ok(initialReads >= 1);
+
+        fireEvent.click(
+          view.getByRole('button', { name: scenario.button }),
+        );
+
+        if (outcome === 'success') {
+          await waitFor(() => {
+            assert.equal(
+              view.queryByRole('button', { name: scenario.button }),
+              null,
+            );
+            assert.ok(reads > initialReads);
+          });
+
+          assert.equal(fields[0].isConnected, false);
+          assert.equal(view.queryByRole('alert'), null);
+        } else {
+          const error = await view.findByRole('alert');
+
+          if (outcome === 'http') {
+            assert.match(error.textContent, /Synthetic write rejection/);
+          } else {
+            assert.match(error.textContent, /Could not confirm/);
+            assert.match(error.textContent, /check before retrying/);
+          }
+
+          for (const [index, field] of fields.entries()) {
+            assert.equal(field.isConnected, true);
+            assert.equal(field.value, originalValues[index]);
+          }
+
+          assert.equal(
+            view.getByRole('button', { name: scenario.button }).disabled,
+            false,
+          );
+
+          assert.equal(reads, initialReads);
+        }
+
+        assert.equal(attempts, 1);
+      },
+    );
+  }
+}
+
+
+const rowActionScenarios = [
+  {
+    name: 'recipe deletion',
+    tab: /^recipes$/i,
+    path: '/api/admin/recipes',
+    method: 'DELETE',
+    outcome: 'http',
+    button: 'Delete',
+    item: {
+      id: 'synthetic-recipe-id',
+      title: 'Synthetic existing recipe',
+      description: 'Original description',
+      difficulty: 'easy',
+      age_min: 4,
+      prep_mins: 15,
+      cook_together: false,
+      ingredients: [],
+      steps: [],
+    },
+    draftField: view =>
+      view.getByPlaceholderText('Recipe title'),
+  },
+  {
+    name: 'therapist deletion',
+    tab: /^therapists$/i,
+    path: '/api/admin/therapists',
+    method: 'DELETE',
+    outcome: 'http',
+    button: '',
+    item: {
+      id: 'synthetic-therapist-id',
+      name: 'Synthetic existing therapist',
+      spec: 'Synthetic specialisation',
+      availability: 'Monday',
+      price_per_hour: 50,
+    },
+    draftField: view =>
+      view.getByPlaceholderText('Dr. Jane Smith'),
+  },
+  {
+    name: 'workout deletion',
+    tab: /^workouts$/i,
+    path: '/api/admin/workouts',
+    method: 'DELETE',
+    outcome: 'network',
+    button: 'Delete',
+    item: {
+      id: 'synthetic-workout-id',
+      title: 'Synthetic existing workout',
+      duration_mins: 20,
+      access_level: 'pro',
+      equipment: 'none',
+      focus: 'full_body',
+      source: 'admin',
+      exercises: [{
+        name: 'Push-up',
+        sets: 3,
+        reps_or_duration: '10 reps',
+        rest_period: '45 sec',
+        muscle_group: 'chest',
+        beginner_modification: 'Incline push-up',
+      }],
+    },
+    draftField: view =>
+      view.getByText('Title *')
+        .parentElement.querySelector('input'),
+  },
+  ...[
+    {
+      name: 'expert event visibility',
+      method: 'PATCH',
+      button: 'Hide',
+    },
+    {
+      name: 'expert event deletion',
+      method: 'DELETE',
+      button: '',
+    },
+  ].map(action => ({
+    ...action,
+    tab: /expert/i,
+    path: '/api/admin/expert_events',
+    outcome: 'http',
+    item: {
+      id: 'synthetic-event-id',
+      title: 'Synthetic existing event',
+      expert_name: 'Synthetic expert',
+      event_date: '2027-01-15T18:00:00Z',
+      active: true,
+    },
+  })),
+];
+
+for (const scenario of rowActionScenarios) {
+  test('row-action: ' + scenario.name + ' preserves state on failure', async () => {
+    let attempts = 0;
+    let reads = 0;
+
+    const recordName = scenario.item.title ?? scenario.item.name;
+
+    const { view } = loadPage(
+      () => response(200, { ok: true }),
+      (path, method, options) => {
+        if (method === 'GET') {
+          if (path === scenario.path) {
+            reads += 1;
+            return response(200, [scenario.item]);
+          }
+
+          if (path === '/api/admin/weekly-recipe') {
+            return response(200, { assignments: [] });
+          }
+
+          if (path === '/api/admin/weekly-workout') {
+            return response(200, []);
+          }
+
+          return response(503);
+        }
+
+        assert.equal(path, scenario.path);
+        assert.equal(method, scenario.method);
+
+        const payload = JSON.parse(options.body);
+        assert.equal(payload.id, scenario.item.id);
+
+        if (method === 'PATCH') {
+          assert.equal(payload.active, false);
+        }
+
+        attempts += 1;
+
+        if (scenario.outcome === 'network') {
+          throw new Error('Synthetic network failure');
+        }
+
+        return response(500, {
+          error: 'Synthetic row action rejection',
+        });
+      },
+    );
+
+    await openWriteRegressionTab(view, scenario.tab);
+
+    const record = await view.findByText(recordName, {
+      selector: 'div',
+      exact: true,
+    });
+
+    const initialReads = reads;
+    let draft = null;
+
+    if (scenario.draftField) {
+      fireEvent.click(
+        view.getByRole('button', { name: 'Edit', exact: true }),
+      );
+
+      draft = scenario.draftField(view);
+
+      assert.ok(draft);
+
+      fireEvent.change(draft, {
+        target: { value: 'Unsaved synthetic edit' },
+      });
+    }
+
+    let button;
+
+    if (scenario.button === '') {
+      let card = record.parentElement;
+
+      while (card && !card.querySelector('button')) {
+        card = card.parentElement;
+      }
+
+      assert.ok(card, 'Expected record action container');
+
+      const matches = Array.from(card.querySelectorAll('button'))
+        .filter(element =>
+          element.querySelector('svg.lucide-trash2'),
+        );
+
+      assert.equal(matches.length, 1);
+      button = matches[0];
+    } else {
+      button = view.getByRole('button', {
+        name: scenario.button,
+        exact: true,
+      });
+    }
+
+    fireEvent.click(button);
+
+    const error = await view.findByRole('alert');
+
+    if (scenario.outcome === 'network') {
+      assert.match(error.textContent, /Could not confirm workout deletion/);
+    } else {
+      assert.match(error.textContent, /Synthetic row action rejection/);
+    }
+
+    assert.equal(record.isConnected, true);
+
+    if (draft) {
+      assert.equal(draft.isConnected, true);
+      assert.equal(draft.value, 'Unsaved synthetic edit');
+    }
+
+    if (scenario.method === 'PATCH') {
+      assert.ok(view.getByText('Active', { exact: true }));
+      assert.ok(view.getByRole('button', { name: 'Hide' }));
+    }
+
+    assert.equal(button.disabled, false);
+    assert.equal(reads, initialReads);
+    assert.equal(attempts, 1);
+  });
+}
+
+for (const action of [
+  {
+    label: 'Delete post',
+    path: '/api/admin/posts',
+    id: syntheticModerationPost.id,
+  },
+  {
+    label: 'Ban user',
+    path: '/api/admin/users',
+    id: syntheticModerationPost.user_id,
+  },
+]) {
+  for (const outcome of ['network', 'success']) {
+    test('row-action: ' + action.label + ' ' + outcome, async () => {
+      let attempts = 0;
+
+      const sameUserPost = {
+        ...syntheticModerationPost,
+        id: 'synthetic-second-post',
+        content: 'Synthetic second post from same user',
+      };
+
+      const unrelatedPost = {
+        ...syntheticModerationPost,
+        id: 'synthetic-unrelated-post',
+        user_id: 'synthetic-unrelated-user',
+        content: 'Synthetic unrelated user post',
+      };
+
+      const { view } = loadPage(
+        () => response(200, { ok: true }),
+        (path, method, options) => {
+          if (method === 'GET') {
+            return path === '/api/admin/posts'
+              ? response(200, [
+                  syntheticModerationPost,
+                  sameUserPost,
+                  unrelatedPost,
+                ])
+              : response(503);
+          }
+
+          assert.equal(path, action.path);
+          assert.equal(method, 'DELETE');
+          assert.equal(JSON.parse(options.body).id, action.id);
+
+          attempts += 1;
+
+          if (outcome === 'network') {
+            throw new Error('Synthetic network failure');
+          }
+
+          return response(200, { ok: true });
+        },
+      );
+
+      await openWriteRegressionTab(view, /^moderation$/i);
+
+      const record = await view.findByText(
+        syntheticModerationPost.content,
+      );
+
+      const card = record.parentElement.parentElement;
+
+      const button = Array.from(card.querySelectorAll('button'))
+        .find(element =>
+          element.getAttribute('aria-label') === action.label,
+        );
+
+      assert.ok(button);
+
+      fireEvent.click(button);
+
+      if (outcome === 'network') {
+        const error = await view.findByRole('alert');
+
+        assert.match(error.textContent, /Could not confirm/);
+        assert.equal(record.isConnected, true);
+        assert.equal(button.disabled, false);
+
+        assert.ok(view.getByText(sameUserPost.content));
+      } else {
+        await waitFor(() => {
+          assert.equal(
+            view.queryByText(syntheticModerationPost.content) === null,
+            true,
+            'Targeted post should be removed',
+          );
+
+          if (action.label === 'Ban user') {
+            assert.equal(
+              view.queryByText(sameUserPost.content) === null,
+              true,
+              'Banned user second post should be removed',
+            );
+          } else {
+            assert.ok(view.getByText(sameUserPost.content));
+          }
+        });
+
+        assert.equal(view.queryByRole('alert'), null);
+      }
+
+      assert.ok(view.getByText(unrelatedPost.content));
+      assert.equal(attempts, 1);
+    });
+  }
+}

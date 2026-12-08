@@ -608,6 +608,7 @@ function RecipesTab() {
   const [scheduleError, setScheduleError] = useState<string | null>(null);
   const [scheduling, setScheduling] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -672,7 +673,8 @@ function RecipesTab() {
   };
 
   const handleSave = async () => {
-    if (!form.title.trim()) return;
+    if (!form.title.trim() || saving) return;
+    setActionError(null);
     setSaving(true);
     try {
       const payload = buildPayload();
@@ -680,12 +682,16 @@ function RecipesTab() {
         ? await adminFetch("/api/admin/recipes", { method: "PATCH", body: JSON.stringify({ id: editId, ...payload }) })
         : await adminFetch("/api/admin/recipes", { method: "POST", body: JSON.stringify(payload) });
 
-      if (res.ok) {
-        setForm(BLANK_RECIPE_FORM);
-        setEditId(null);
-        setShowForm(false);
-        load();
+      if (!res.ok) {
+        setActionError(await adminErrorMessage(res, "Could not save recipe."));
+        return;
       }
+      setForm(BLANK_RECIPE_FORM);
+      setEditId(null);
+      setShowForm(false);
+      load();
+    } catch {
+      setActionError("Could not confirm recipe save. Refresh and check before retrying.");
     } finally {
       setSaving(false);
     }
@@ -731,9 +737,18 @@ function RecipesTab() {
 
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this recipe?")) return;
-    await adminFetch("/api/admin/recipes", { method: "DELETE", body: JSON.stringify({ id }) });
-    if (editId === id) cancelForm();
-    load();
+    setActionError(null);
+    try {
+      const res = await adminFetch("/api/admin/recipes", { method: "DELETE", body: JSON.stringify({ id }) });
+      if (!res.ok) {
+        setActionError(await adminErrorMessage(res, "Could not delete recipe."));
+        return;
+      }
+      if (editId === id) cancelForm();
+      load();
+    } catch {
+      setActionError("Could not confirm recipe deletion. Refresh and check before retrying.");
+    }
   };
 
   const filtered = items.filter((r) => {
@@ -754,6 +769,8 @@ function RecipesTab() {
           <Plus className="h-3 w-3" /> Add Recipe
         </button>
       </SectionHeader>
+
+      {actionError && <p role="alert" className="mb-3 text-sm text-destructive">{actionError}</p>}
 
       <section className="mb-6 rounded-2xl border border-border bg-card p-4 space-y-3">
         <div>
@@ -1006,9 +1023,10 @@ function WorkoutsTab() {
   };
 
   const handleSave = async () => {
-    if (!form.title.trim()) return;
+    if (!form.title.trim() || saving) return;
     const exercises = parseExercises(form.exercisesText);
     if (exercises.length === 0) return;
+    setWorkoutActionError(null);
     setSaving(true);
     try {
       const payload = {
@@ -1022,10 +1040,14 @@ function WorkoutsTab() {
       const res = editId
         ? await adminFetch("/api/admin/workouts", { method: "PATCH", body: JSON.stringify({ id: editId, ...payload }) })
         : await adminFetch("/api/admin/workouts", { method: "POST", body: JSON.stringify(payload) });
-      if (res.ok) {
-        resetForm();
-        load();
+      if (!res.ok) {
+        setWorkoutActionError(await adminErrorMessage(res, "Could not save workout."));
+        return;
       }
+      resetForm();
+      load();
+    } catch {
+      setWorkoutActionError("Could not confirm workout save. Refresh and check before retrying.");
     } finally {
       setSaving(false);
     }
@@ -1063,14 +1085,17 @@ function WorkoutsTab() {
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this workout?")) return;
     setWorkoutActionError(null);
-    const response = await adminFetch("/api/admin/workouts", { method: "DELETE", body: JSON.stringify({ id }) });
-    if (!response.ok) {
-      const result = await response.json().catch(() => null) as { error?: string } | null;
-      setWorkoutActionError(result?.error ?? "This workout could not be deleted.");
-      return;
+    try {
+      const response = await adminFetch("/api/admin/workouts", { method: "DELETE", body: JSON.stringify({ id }) });
+      if (!response.ok) {
+        setWorkoutActionError(await adminErrorMessage(response, "This workout could not be deleted."));
+        return;
+      }
+      if (editId === id) resetForm();
+      await load();
+    } catch {
+      setWorkoutActionError("Could not confirm workout deletion. Refresh and check before retrying.");
     }
-    if (editId === id) resetForm();
-    await load();
   };
 
   return (
@@ -1080,6 +1105,8 @@ function WorkoutsTab() {
           <Plus className="h-3 w-3" /> Add Workout
         </button>
       </SectionHeader>
+
+      {workoutActionError && <p role="alert" className="mb-3 text-sm text-destructive">{workoutActionError}</p>}
 
       <section className="mb-6 rounded-2xl border border-border bg-card p-4 space-y-3">
         <div>
@@ -1198,7 +1225,6 @@ function WorkoutsTab() {
         <p className="text-sm text-muted-foreground">No admin workouts yet.</p>
       ) : (
         <>
-        {workoutActionError ? <p role="alert" className="mb-3 text-sm text-destructive">{workoutActionError}</p> : null}
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {items.map((item) => (
             <div key={item.id} className={`rounded-2xl border bg-card p-4 ${editId === item.id ? "border-primary" : "border-border"}`}>
@@ -1229,6 +1255,7 @@ function WorkoutsTab() {
 function TherapistsTab() {
   const [items, setItems] = useState<Therapist[]>([]);
   const [loading, setLoading] = useState(true);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
@@ -1239,6 +1266,8 @@ function TherapistsTab() {
     try {
       const res = await adminFetch("/api/admin/therapists");
       if (res.ok) setItems(await res.json());
+    } catch {
+      // Preserve the last successfully loaded listings.
     } finally {
       setLoading(false);
     }
@@ -1247,19 +1276,25 @@ function TherapistsTab() {
   useEffect(() => { load(); }, [load]);
 
   const handleSave = async () => {
-    if (!form.name.trim()) return;
+    if (!form.name.trim() || saving) return;
+    setActionError(null);
     setSaving(true);
     try {
       const payload = { ...form, price_per_hour: Number(form.price_per_hour) };
-      if (editId) {
-        await adminFetch("/api/admin/therapists", { method: "PATCH", body: JSON.stringify({ id: editId, ...payload }) });
-      } else {
-        await adminFetch("/api/admin/therapists", { method: "POST", body: JSON.stringify(payload) });
+      const res = editId
+        ? await adminFetch("/api/admin/therapists", { method: "PATCH", body: JSON.stringify({ id: editId, ...payload }) })
+        : await adminFetch("/api/admin/therapists", { method: "POST", body: JSON.stringify(payload) });
+
+      if (!res.ok) {
+        setActionError(await adminErrorMessage(res, "Could not save therapist."));
+        return;
       }
       setForm({ name: "", spec: "", availability: "", price_per_hour: "" });
       setEditId(null);
       setShowForm(false);
       load();
+    } catch {
+      setActionError("Could not confirm therapist save. Refresh and check before retrying.");
     } finally {
       setSaving(false);
     }
@@ -1273,8 +1308,21 @@ function TherapistsTab() {
 
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this therapist?")) return;
-    await adminFetch("/api/admin/therapists", { method: "DELETE", body: JSON.stringify({ id }) });
-    load();
+    setActionError(null);
+    try {
+      const res = await adminFetch("/api/admin/therapists", { method: "DELETE", body: JSON.stringify({ id }) });
+      if (!res.ok) {
+        setActionError(await adminErrorMessage(res, "Could not delete therapist."));
+        return;
+      }
+      if (editId === id) {
+        setEditId(null);
+        setShowForm(false);
+      }
+      load();
+    } catch {
+      setActionError("Could not confirm therapist deletion. Refresh and check before retrying.");
+    }
   };
 
   return (
@@ -1284,6 +1332,8 @@ function TherapistsTab() {
           <Plus className="h-3 w-3" /> Add Therapist
         </button>
       </SectionHeader>
+
+      {actionError && <p role="alert" className="mb-3 text-sm text-destructive">{actionError}</p>}
 
       {showForm && (
         <div className="mb-6 rounded-2xl border border-border bg-card p-4 space-y-3">
@@ -1620,6 +1670,7 @@ function DadDatesTab() {
 function ExpertEventsTab() {
   const [items, setItems] = useState<ExpertEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [saving, setSaving] = useState(false);
   const [form, setForm] = useState({ title: "", description: "", expert_name: "", event_date: "", booking_url: "" });
@@ -1629,6 +1680,8 @@ function ExpertEventsTab() {
     try {
       const res = await adminFetch("/api/admin/expert_events");
       if (res.ok) setItems(await res.json());
+    } catch {
+      // Preserve the last successfully loaded events.
     } finally {
       setLoading(false);
     }
@@ -1637,27 +1690,52 @@ function ExpertEventsTab() {
   useEffect(() => { load(); }, [load]);
 
   const handleCreate = async () => {
-    if (!form.title.trim() || !form.expert_name.trim() || !form.event_date) return;
+    if (!form.title.trim() || !form.expert_name.trim() || !form.event_date || saving) return;
+    setActionError(null);
     setSaving(true);
     try {
-      await adminFetch("/api/admin/expert_events", { method: "POST", body: JSON.stringify(form) });
+      const res = await adminFetch("/api/admin/expert_events", { method: "POST", body: JSON.stringify(form) });
+      if (!res.ok) {
+        setActionError(await adminErrorMessage(res, "Could not create event."));
+        return;
+      }
       setForm({ title: "", description: "", expert_name: "", event_date: "", booking_url: "" });
       setShowForm(false);
       load();
+    } catch {
+      setActionError("Could not confirm event creation. Refresh and check before retrying.");
     } finally {
       setSaving(false);
     }
   };
 
   const toggleActive = async (item: ExpertEvent) => {
-    await adminFetch("/api/admin/expert_events", { method: "PATCH", body: JSON.stringify({ id: item.id, active: !item.active }) });
-    load();
+    setActionError(null);
+    try {
+      const res = await adminFetch("/api/admin/expert_events", { method: "PATCH", body: JSON.stringify({ id: item.id, active: !item.active }) });
+      if (!res.ok) {
+        setActionError(await adminErrorMessage(res, "Could not update event status."));
+        return;
+      }
+      load();
+    } catch {
+      setActionError("Could not confirm event status update. Refresh and check before retrying.");
+    }
   };
 
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this event?")) return;
-    await adminFetch("/api/admin/expert_events", { method: "DELETE", body: JSON.stringify({ id }) });
-    load();
+    setActionError(null);
+    try {
+      const res = await adminFetch("/api/admin/expert_events", { method: "DELETE", body: JSON.stringify({ id }) });
+      if (!res.ok) {
+        setActionError(await adminErrorMessage(res, "Could not delete event."));
+        return;
+      }
+      load();
+    } catch {
+      setActionError("Could not confirm event deletion. Refresh and check before retrying.");
+    }
   };
 
   return (
@@ -1667,6 +1745,8 @@ function ExpertEventsTab() {
           <Plus className="h-3 w-3" /> New Event
         </button>
       </SectionHeader>
+
+      {actionError && <p role="alert" className="mb-3 text-sm text-destructive">{actionError}</p>}
 
       {showForm && (
         <div className="mb-6 rounded-2xl border border-border bg-card p-4 space-y-3">
@@ -1995,6 +2075,7 @@ function CirclesTab() {
 function ModerationTab() {
   const [items, setItems] = useState<Post[]>([]);
   const [loading, setLoading] = useState(true);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [banning, setBanning] = useState<string | null>(null);
 
@@ -2003,6 +2084,8 @@ function ModerationTab() {
     try {
       const res = await adminFetch("/api/admin/posts");
       if (res.ok) setItems(await res.json());
+    } catch {
+      // Preserve the last successfully loaded posts.
     } finally {
       setLoading(false);
     }
@@ -2012,10 +2095,17 @@ function ModerationTab() {
 
   const handleDelete = async (id: string) => {
     if (!confirm("Delete this post? This cannot be undone.")) return;
+    setActionError(null);
     setDeleting(id);
     try {
-      await adminFetch("/api/admin/posts", { method: "DELETE", body: JSON.stringify({ id }) });
+      const res = await adminFetch("/api/admin/posts", { method: "DELETE", body: JSON.stringify({ id }) });
+      if (!res.ok) {
+        setActionError(await adminErrorMessage(res, "Could not delete post."));
+        return;
+      }
       setItems((prev) => prev.filter((p) => p.id !== id));
+    } catch {
+      setActionError("Could not confirm post deletion. Refresh and check before retrying.");
     } finally {
       setDeleting(null);
     }
@@ -2023,10 +2113,17 @@ function ModerationTab() {
 
   const handleBan = async (userId: string) => {
     if (!confirm("Ban this user? This permanently deletes their account and all of their data. This cannot be undone.")) return;
+    setActionError(null);
     setBanning(userId);
     try {
-      await adminFetch("/api/admin/users", { method: "DELETE", body: JSON.stringify({ id: userId }) });
+      const res = await adminFetch("/api/admin/users", { method: "DELETE", body: JSON.stringify({ id: userId }) });
+      if (!res.ok) {
+        setActionError(await adminErrorMessage(res, "Could not complete account ban."));
+        return;
+      }
       setItems((prev) => prev.filter((p) => p.user_id !== userId));
+    } catch {
+      setActionError("Could not confirm account ban. Verify the account status before retrying.");
     } finally {
       setBanning(null);
     }
@@ -2037,6 +2134,8 @@ function ModerationTab() {
       <SectionHeader title="Community Moderation" onRefresh={load}>
         <span className="text-xs text-muted-foreground">Last 100 posts</span>
       </SectionHeader>
+
+      {actionError && <p role="alert" className="mb-3 text-sm text-destructive">{actionError}</p>}
 
       {loading ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
