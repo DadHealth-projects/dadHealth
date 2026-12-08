@@ -189,7 +189,7 @@ test('web subscription presentation uses the same canonical server summary', asy
 // Phase 04 behavioural coverage. SQL execution remains a separate local gate.
 async function cancellationModules() {
  const ts=(await import('typescript')).default,vm=(await import('node:vm')).default;
- const load=async(path,mocks={})=>{mocks={'@/lib/analytics/billing':{collectVerifiedBilling:async()=>({suppressed:true,collected:0}),billingCollectionEnabled:()=>false,journalObservation:()=>{throw Error('journal must not be built while collection is off');},drainBillingTransitions:async()=>{throw Error('no drain while collection is off');}},'@/lib/privacy/operations':{privacyOwnerRemoved:async()=>false,RemovedPrivacyOwnerError:class extends Error{}},...mocks};const exports={};vm.runInNewContext(ts.transpileModule(await source(path),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports,process:{env:{ADMIN_SECRET_KEY:'test-admin'}},URLSearchParams,require:n=>{assert.ok(n in mocks,`Unexpected dependency ${n}`);return mocks[n];}});return exports;};
+ const load=async(path,mocks={})=>{mocks={'@/lib/analytics/billing':{collectVerifiedBilling:async()=>({suppressed:true,collected:0}),billingCollectionEnabled:()=>false,journalObservation:()=>{throw Error('journal must not be built while collection is off');},drainBillingTransitions:async()=>{throw Error('no drain while collection is off');}},'@/lib/privacy/operations':{privacyOwnerRemoved:async()=>false,RemovedPrivacyOwnerError:class extends Error{}},...mocks};const exports={};vm.runInNewContext(ts.transpileModule(await source(path),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText,{exports,Buffer,process:{env:{ADMIN_SECRET_KEY:'test-admin',ADMIN_SESSION_SECRET:'synthetic-admin-session-signing-key-for-tests'}},URLSearchParams,require:n=>{assert.ok(n in mocks,`Unexpected dependency ${n}`);return mocks[n];}});return exports;};
  const types=await load('src/lib/native-subscriptions/types.ts');
  const cancellation=await load('src/lib/native-subscriptions/cancellation.ts',{'./types':types,'@apple/app-store-server-library':await import('@apple/app-store-server-library')});
  return {load,cancellation,types};
@@ -223,20 +223,59 @@ test('membership uses one account-scoped joined snapshot; reactivation never sch
  error=Error('database read failed');await assert.rejects(c.membershipDetails(auth),/database read failed/);
 });
 test('feedback API uses authenticated ownership, receipt-only response, safe conflicts and admin-only reads',async()=>{
- const {load,cancellation}=await cancellationModules();let loggedIn=true,cookie='ordinary',calls=[],rpcError=null;
+ const {load,cancellation}=await cancellationModules();
+ const jwt=(await import('jsonwebtoken')).default;
+ const session=await load('src/lib/admin/session.ts',{
+  'server-only':{},
+  'node:crypto':await import('node:crypto'),
+  'jsonwebtoken':jwt,
+ });
+ let loggedIn=true,cookie='ordinary',calls=[],rpcError=null,adminReads=0;
  const admin={rpc:async(name,args)=>{calls.push([name,args]);return {data:null,error:rpcError};},from(table){assert.equal(table,'subscription_cancellation_feedback');return {select(columns){assert.equal(columns,'request_id,subscription_id,reason,details,submitted_at,retain_until');return this;},gt(){return this;},order(){return this;},limit:async()=>({data:[{request_id:feedbackInput.id}],error:null})};}};
  const route=await load('src/app/api/native-subscriptions/cancellation-feedback/route.ts',{
  'next/server':{NextResponse:{json:(body,options={})=>({body,status:options.status??200,headers:options.headers})}},
- 'next/headers':{cookies:async()=>({get:()=>({value:cookie})})},'@/utils/supabase/admin':{createAdminSupabaseClient:()=>admin},
+ 'next/headers':{cookies:async()=>({get:name=>name==='admin_session'&&cookie!==undefined?{value:cookie}:undefined})},
+ '@/lib/admin/session':session,
+ '@/utils/supabase/admin':{createAdminSupabaseClient:()=>{adminReads++;return admin;}},
  '@/lib/native-subscriptions/auth':{authenticateNativeSubscriptionRequest:async()=>loggedIn?{user:{id:'owner'},admin}:null},
  '@/lib/native-subscriptions/cancellation':cancellation,'@/lib/native-subscriptions/route-response':{nativeSubscriptionErrorResponse:()=>({status:503})}});
  const request={json:async()=>({...feedbackInput,userId:'attacker'})};
- assert.equal((await route.GET()).status,403);assert.equal(calls.length,0);
- loggedIn=false;assert.equal((await route.POST(request)).status,401);loggedIn=true;
+ const validSession=session.createAdminSession();
+ const expiredSession=jwt.sign(
+  {purpose:'admin_session',iat:Math.floor(Date.now()/1000)-28801},
+  'synthetic-admin-session-signing-key-for-tests',
+  {algorithm:'HS256',expiresIn:28800},
+ );
+ const parts=validSession.split('.');
+ parts[2]=(parts[2][0]==='A'?'B':'A')+parts[2].slice(1);
+ const tamperedSession=parts.join('.');
+
+ for(const invalid of [
+  undefined,'','ordinary','test-admin',
+  'malformed.token',expiredSession,tamperedSession,
+ ]){
+  cookie=invalid;
+  assert.equal((await route.GET()).status,403);
+  assert.equal(calls.length,0);
+  assert.equal(adminReads,0);
+ }
+
+ cookie=validSession;
+ loggedIn=false;
+ assert.equal((await route.POST(request)).status,401);
+ assert.equal(calls.length,0);
+ loggedIn=true;
+ cookie=undefined;
  assert.equal((await route.POST({json:async()=>null})).status,400);
  const result=await route.POST(request);assert.equal(result.body.receipt,feedbackInput.id);assert.equal(Object.keys(result.body).length,1);assert.deepEqual(Object.keys(calls[0][1]).sort(),['p_details','p_reason','p_request_id','p_subscription_id','p_user_id']);assert.equal(calls[0][1].p_user_id,'owner');assert.equal(calls[0][1].p_request_id,feedbackInput.id);assert.equal(calls[0][1].p_details,'');
  for(const [code,status] of [['23505',409],['42501',403],['other',503]]){rpcError={code,message:'private text must not escape'};const r=await route.POST(request);assert.equal(r.status,status);assert.doesNotMatch(JSON.stringify(r),/private text/);}
- cookie='test-admin';rpcError=null;const read=await route.GET();assert.equal(read.status,200);assert.equal(read.body.feedback[0].request_id,feedbackInput.id);assert.equal(calls.at(-1)[0],'cleanup_subscription_cancellation_feedback');
+ cookie=validSession;
+ rpcError=null;
+ const read=await route.GET();
+ assert.equal(read.status,200);
+ assert.equal(adminReads,1);
+ assert.equal(read.body.feedback[0].request_id,feedbackInput.id);
+ assert.equal(calls.at(-1)[0],'cleanup_subscription_cancellation_feedback');
 });
 test('store sends snapshot and evidence in one RPC without changing canonical upsert signature',async()=>{
  const {load,types}=await cancellationModules();const store=await load('src/lib/native-subscriptions/store.ts',{'./types':types});const calls=[];
