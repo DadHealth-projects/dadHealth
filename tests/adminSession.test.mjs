@@ -172,3 +172,191 @@ test('rotating the signing secret invalidates previous sessions', async () => {
     true,
   );
 });
+
+async function loadAuthRoute(overrides = {}) {
+  const session = await loadSession(overrides);
+  const source = await readFile(
+    new URL('../src/app/api/admin/auth/route.ts', import.meta.url),
+    'utf8',
+  );
+
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true,
+    },
+  }).outputText;
+
+  const state = {
+    cookie: undefined,
+    options: undefined,
+    writes: 0,
+    deletes: 0,
+  };
+
+  const cookieStore = {
+    get(name) {
+      assert.equal(name, 'admin_session');
+      return state.cookie === undefined
+        ? undefined
+        : { value: state.cookie };
+    },
+    set(name, value, options) {
+      assert.equal(name, 'admin_session');
+      state.cookie = value;
+      state.options = options;
+      state.writes++;
+    },
+    delete(name) {
+      assert.equal(name, 'admin_session');
+      state.cookie = undefined;
+      state.deletes++;
+    },
+  };
+
+  const mocks = {
+    'next/server': {
+      NextResponse: {
+        json(body, options = {}) {
+          return Response.json(body, options);
+        },
+      },
+    },
+    'next/headers': {
+      cookies: async () => cookieStore,
+    },
+    '@/lib/admin/session': session,
+  };
+
+  const exports = {};
+
+  runInNewContext(compiled, {
+    exports,
+    process: {
+      env: { NODE_ENV: 'production', ...overrides },
+    },
+    require(name) {
+      assert.ok(name in mocks, `Unexpected dependency: ${name}`);
+      return mocks[name];
+    },
+  });
+
+  return { route: exports, state, session };
+}
+
+function loginRequest(body) {
+  return new Request('https://example.test/api/admin/auth', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+test('admin login issues a valid signed cookie with secure attributes', async () => {
+  const { route, state, session } = await loadAuthRoute();
+
+  const response = await route.POST(loginRequest({ key: masterKey }));
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true });
+  assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+  assert.equal(state.writes, 1);
+  assert.notEqual(state.cookie, masterKey);
+  assert.equal(session.verifyAdminSession(state.cookie), true);
+
+  assert.deepEqual({ ...state.options }, {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'strict',
+    maxAge: 28800,
+    path: '/',
+  });
+
+  const check = await route.GET();
+  assert.equal(check.status, 200);
+  assert.deepEqual(await check.json(), { ok: true });
+  assert.equal(check.headers.get('Cache-Control'), 'private, no-store');
+});
+
+test('admin login rejects invalid credentials without issuing cookies', async () => {
+  const { route, state } = await loadAuthRoute();
+
+  for (const key of ['', 'incorrect']) {
+    const response = await route.POST(loginRequest({ key }));
+    assert.equal(response.status, 401);
+  }
+
+  assert.equal(state.writes, 0);
+  assert.equal(state.cookie, undefined);
+});
+
+test('admin login rejects malformed requests without issuing cookies', async () => {
+  const { route, state } = await loadAuthRoute();
+
+  for (const body of [null, [], {}, { key: 123 }, { key: {} }]) {
+    const response = await route.POST(loginRequest(body));
+    assert.equal(response.status, 400);
+  }
+
+  const malformed = new Request('https://example.test/api/admin/auth', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{invalid',
+  });
+
+  assert.equal((await route.POST(malformed)).status, 400);
+  assert.equal(state.writes, 0);
+});
+
+test('admin session endpoint rejects legacy, expired and invalid cookies', async () => {
+  const { route, state } = await loadAuthRoute();
+
+  const expired = jwt.sign(
+    { purpose: 'admin_session' },
+    signingKey,
+    { expiresIn: -1 },
+  );
+
+  for (const cookie of [
+    undefined, '', masterKey, 'invalid.token', expired,
+  ]) {
+    state.cookie = cookie;
+    assert.equal((await route.GET()).status, 401);
+  }
+
+  assert.equal(state.writes, 0);
+});
+
+test('admin authentication endpoints fail closed without signing configuration', async () => {
+  const { route, state } = await loadAuthRoute({
+    ADMIN_SESSION_SECRET: undefined,
+  });
+
+  state.cookie = masterKey;
+
+  assert.equal((await route.GET()).status, 503);
+  assert.equal(
+    (await route.POST(loginRequest({ key: masterKey }))).status,
+    503,
+  );
+  assert.equal(state.writes, 0);
+});
+
+test('admin logout removes the browser session and subsequent access is denied', async () => {
+  const { route, state } = await loadAuthRoute();
+
+  assert.equal(
+    (await route.POST(loginRequest({ key: masterKey }))).status,
+    200,
+  );
+  assert.equal((await route.GET()).status, 200);
+
+  const response = await route.DELETE();
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true });
+  assert.equal(state.deletes, 1);
+  assert.equal(state.cookie, undefined);
+  assert.equal((await route.GET()).status, 401);
+});
