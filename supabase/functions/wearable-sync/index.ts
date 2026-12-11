@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 type Provider = "garmin" | "fitbit";
 
@@ -27,7 +28,13 @@ if (!supabaseUrl || !supabaseServiceRoleKey) {
 const supabase = createClient(supabaseUrl, supabaseServiceRoleKey);
 
 Deno.serve(async (req) => {
-  if (!isAuthorized(req)) {
+  const secret = Deno.env.get("WEARABLE_SYNC_SECRET");
+
+  if (!secret) {
+    return json({ error: "Service unavailable" }, 503);
+  }
+
+  if (!isAuthorized(req, secret)) {
     return json({ error: "Unauthorized" }, 401);
   }
 
@@ -248,12 +255,19 @@ function getSyncDate(req: Request) {
   return yesterday.toISOString().slice(0, 10);
 }
 
-function isAuthorized(req: Request) {
-  const secret = Deno.env.get("WEARABLE_SYNC_SECRET");
-  if (!secret) return false;
-
+function isAuthorized(req: Request, secret: string) {
   const header = req.headers.get("authorization");
-  return header === `Bearer ${secret}`;
+  if (!secret || !header) return false;
+
+  const expected = createHash("sha256")
+    .update(`Bearer ${secret}`)
+    .digest();
+
+  const supplied = createHash("sha256")
+    .update(header)
+    .digest();
+
+  return timingSafeEqual(expected, supplied);
 }
 
 function json(body: unknown, status = 200) {
