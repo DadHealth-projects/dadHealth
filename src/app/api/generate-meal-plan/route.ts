@@ -390,159 +390,6 @@ const filterMealPlanForExclusions = (plan: unknown[], exclusions: string[]): Mea
     .filter((day) => Object.keys(day.meals).length > 0)
 }
 
-const getFallbackMeals = (dietaryPreference: DietaryPreference) => {
-  const mealsByPreference: Record<DietaryPreference, ReadonlyArray<readonly [string, readonly string[]]>> = {
-    none: [
-      ['Greek yoghurt bowl', ['Greek yoghurt', 'Mixed berries', 'Oats', 'Honey']],
-      ['Chicken rice bowl', ['Chicken breast', 'Brown rice', 'Spinach', 'Olive oil']],
-      ['Turkey chilli', ['Turkey mince', 'Kidney beans', 'Tomatoes', 'Onion']],
-      ['Apple and nut butter', ['Apple', 'Almond butter']],
-      ['Protein oats', ['Rolled oats', 'Milk', 'Protein powder', 'Banana']],
-      ['Tuna wrap', ['Tuna', 'Wholemeal wrap', 'Lettuce', 'Greek yoghurt']],
-      ['Salmon tray bake', ['Salmon', 'Potatoes', 'Broccoli', 'Olive oil']],
-      ['Cottage cheese snack', ['Cottage cheese', 'Pineapple']],
-      ['Egg scramble toast', ['Eggs', 'Wholemeal toast', 'Spinach', 'Tomato']],
-      ['Turkey pasta', ['Turkey mince', 'Wholewheat pasta', 'Tomato sauce', 'Parmesan']],
-      ['Beef stir fry', ['Lean beef', 'Rice', 'Peppers', 'Soy sauce']],
-      ['Yoghurt and nuts', ['Greek yoghurt', 'Mixed nuts']],
-      ['Smoothie bowl', ['Protein powder', 'Banana', 'Berries', 'Chia seeds']],
-      ['Chicken quinoa salad', ['Chicken breast', 'Quinoa', 'Cucumber', 'Avocado']],
-      ['Prawn noodle stir fry', ['Prawns', 'Noodles', 'Broccoli', 'Garlic']],
-      ['Hummus and carrots', ['Hummus', 'Carrots']],
-      ['Overnight oats', ['Rolled oats', 'Greek yoghurt', 'Blueberries', 'Honey']],
-      ['Chicken fajita bowl', ['Chicken breast', 'Rice', 'Peppers', 'Onion']],
-      ['Beef and veg skillet', ['Lean beef', 'Courgette', 'Tomatoes', 'Garlic']],
-      ['Protein shake', ['Protein powder', 'Milk', 'Banana']],
-    ],
-    vegetarian: [
-      ['Greek yoghurt bowl', ['Greek yoghurt', 'Mixed berries', 'Seeds', 'Honey']],
-      ['Paneer rice bowl', ['Paneer', 'Brown rice', 'Spinach', 'Tomatoes']],
-      ['Bean chilli', ['Kidney beans', 'Tomatoes', 'Onion', 'Rice']],
-      ['Apple and nut butter', ['Apple', 'Almond butter']],
-      ['Protein oats', ['Gluten-free oats', 'Milk', 'Protein powder', 'Banana']],
-      ['Falafel salad', ['Falafel', 'Lettuce', 'Cucumber', 'Hummus']],
-      ['Tofu tray bake', ['Tofu', 'Potatoes', 'Broccoli', 'Olive oil']],
-      ['Cottage cheese snack', ['Cottage cheese', 'Pineapple']],
-      ['Egg scramble', ['Eggs', 'Spinach', 'Tomato', 'Potatoes']],
-      ['Lentil pasta', ['Lentils', 'Pasta', 'Tomato sauce', 'Parmesan']],
-      ['Tofu stir fry', ['Tofu', 'Rice', 'Peppers', 'Soy sauce']],
-      ['Yoghurt and nuts', ['Greek yoghurt', 'Mixed nuts']],
-      ['Smoothie bowl', ['Protein powder', 'Banana', 'Berries', 'Chia seeds']],
-      ['Chickpea quinoa salad', ['Chickpeas', 'Quinoa', 'Cucumber', 'Avocado']],
-      ['Halloumi veg bowl', ['Halloumi', 'Rice', 'Courgette', 'Garlic']],
-      ['Hummus and carrots', ['Hummus', 'Carrots']],
-      ['Berry seed bowl', ['Greek yoghurt', 'Blueberries', 'Seeds', 'Honey']],
-      ['Black bean fajita bowl', ['Black beans', 'Rice', 'Peppers', 'Onion']],
-      ['Lentil veg skillet', ['Lentils', 'Courgette', 'Tomatoes', 'Garlic']],
-      ['Protein shake', ['Protein powder', 'Milk', 'Banana']],
-    ],
-    vegan: [
-      ['Chia berry bowl', ['Chia seeds', 'Berries', 'Coconut pot', 'Maple syrup']],
-      ['Tofu rice bowl', ['Tofu', 'Brown rice', 'Spinach', 'Olive oil']],
-      ['Bean chilli', ['Kidney beans', 'Tomatoes', 'Onion', 'Rice']],
-      ['Apple and nut butter', ['Apple', 'Almond butter']],
-      ['Protein quinoa bowl', ['Quinoa flakes', 'Soya drink', 'Vegan protein', 'Banana']],
-      ['Falafel salad', ['Falafel', 'Lettuce', 'Cucumber', 'Hummus']],
-      ['Tofu tray bake', ['Tofu', 'Potatoes', 'Broccoli', 'Olive oil']],
-      ['Pineapple seed pot', ['Pineapple', 'Pumpkin seeds']],
-      ['Tofu scramble', ['Tofu', 'Spinach', 'Tomato', 'Potatoes']],
-      ['Lentil pasta', ['Lentils', 'Rice pasta', 'Tomato sauce', 'Basil']],
-      ['Tempeh stir fry', ['Tempeh', 'Rice', 'Peppers', 'Tamari']],
-      ['Nut fruit pot', ['Mixed nuts', 'Apple']],
-      ['Smoothie bowl', ['Vegan protein', 'Banana', 'Berries', 'Chia seeds']],
-      ['Chickpea quinoa salad', ['Chickpeas', 'Quinoa', 'Cucumber', 'Avocado']],
-      ['Miso tofu bowl', ['Tofu', 'Rice', 'Broccoli', 'Miso']],
-      ['Hummus and carrots', ['Hummus', 'Carrots']],
-      ['Berry seed bowl', ['Coconut pot', 'Blueberries', 'Seeds', 'Maple syrup']],
-      ['Black bean fajita bowl', ['Black beans', 'Rice', 'Peppers', 'Onion']],
-      ['Lentil veg skillet', ['Lentils', 'Courgette', 'Tomatoes', 'Garlic']],
-      ['Vegan protein shake', ['Vegan protein', 'Soya drink', 'Banana']],
-    ],
-    glutenFree: [
-      ['Greek yoghurt bowl', ['Greek yoghurt', 'Mixed berries', 'Seeds', 'Honey']],
-      ['Chicken rice bowl', ['Chicken breast', 'Brown rice', 'Spinach', 'Olive oil']],
-      ['Turkey chilli', ['Turkey mince', 'Kidney beans', 'Tomatoes', 'Onion']],
-      ['Apple and nut butter', ['Apple', 'Almond butter']],
-      ['Quinoa breakfast bowl', ['Quinoa', 'Milk', 'Protein powder', 'Banana']],
-      ['Tuna salad bowl', ['Tuna', 'Lettuce', 'Cucumber', 'Greek yoghurt']],
-      ['Salmon tray bake', ['Salmon', 'Potatoes', 'Broccoli', 'Olive oil']],
-      ['Cottage cheese snack', ['Cottage cheese', 'Pineapple']],
-      ['Egg potato scramble', ['Eggs', 'Potatoes', 'Spinach', 'Tomato']],
-      ['Turkey potato bake', ['Turkey mince', 'Potatoes', 'Tomato sauce', 'Parmesan']],
-      ['Beef stir fry', ['Lean beef', 'Rice', 'Peppers', 'Tamari']],
-      ['Yoghurt and nuts', ['Greek yoghurt', 'Mixed nuts']],
-      ['Smoothie bowl', ['Protein powder', 'Banana', 'Berries', 'Chia seeds']],
-      ['Chicken quinoa salad', ['Chicken breast', 'Quinoa', 'Cucumber', 'Avocado']],
-      ['Prawn rice stir fry', ['Prawns', 'Rice', 'Broccoli', 'Garlic']],
-      ['Hummus and carrots', ['Hummus', 'Carrots']],
-      ['Berry yoghurt pot', ['Greek yoghurt', 'Blueberries', 'Seeds', 'Honey']],
-      ['Chicken fajita bowl', ['Chicken breast', 'Rice', 'Peppers', 'Onion']],
-      ['Beef and veg skillet', ['Lean beef', 'Courgette', 'Tomatoes', 'Garlic']],
-      ['Protein shake', ['Protein powder', 'Milk', 'Banana']],
-    ],
-    dairyFree: [
-      ['Chia berry bowl', ['Chia seeds', 'Berries', 'Coconut pot', 'Maple syrup']],
-      ['Chicken rice bowl', ['Chicken breast', 'Brown rice', 'Spinach', 'Olive oil']],
-      ['Turkey chilli', ['Turkey mince', 'Kidney beans', 'Tomatoes', 'Onion']],
-      ['Apple and nut butter', ['Apple', 'Almond butter']],
-      ['Protein oats', ['Rolled oats', 'Soya drink', 'Protein powder', 'Banana']],
-      ['Tuna salad wrap', ['Tuna', 'Wholemeal wrap', 'Lettuce', 'Hummus']],
-      ['Salmon tray bake', ['Salmon', 'Potatoes', 'Broccoli', 'Olive oil']],
-      ['Pineapple seed pot', ['Pineapple', 'Pumpkin seeds']],
-      ['Egg scramble toast', ['Eggs', 'Wholemeal toast', 'Spinach', 'Tomato']],
-      ['Turkey pasta', ['Turkey mince', 'Wholewheat pasta', 'Tomato sauce', 'Basil']],
-      ['Beef stir fry', ['Lean beef', 'Rice', 'Peppers', 'Soy sauce']],
-      ['Fruit and nuts', ['Apple', 'Mixed nuts']],
-      ['Smoothie bowl', ['Protein powder', 'Banana', 'Berries', 'Chia seeds']],
-      ['Chicken quinoa salad', ['Chicken breast', 'Quinoa', 'Cucumber', 'Avocado']],
-      ['Prawn noodle stir fry', ['Prawns', 'Noodles', 'Broccoli', 'Garlic']],
-      ['Hummus and carrots', ['Hummus', 'Carrots']],
-      ['Berry seed bowl', ['Coconut pot', 'Blueberries', 'Seeds', 'Maple syrup']],
-      ['Chicken fajita bowl', ['Chicken breast', 'Rice', 'Peppers', 'Onion']],
-      ['Beef and veg skillet', ['Lean beef', 'Courgette', 'Tomatoes', 'Garlic']],
-      ['Protein shake', ['Protein powder', 'Soya drink', 'Banana']],
-    ],
-  }
-
-  return mealsByPreference[dietaryPreference]
-}
-
-const buildFallbackMealPlan = (calorieTarget: number, adults: number, dietaryPreference: DietaryPreference = 'none'): MealPlanDay[] => {
-  const safeAdults = Math.max(1, Number.isFinite(adults) ? adults : 1)
-  const calories = Math.max(1600, Number.isFinite(calorieTarget) ? calorieTarget : 2200)
-  const perMeal = Math.round(calories / 4)
-  const proteinPerMeal = Math.max(20, Math.round((calories * 0.3) / 4 / 4))
-  const carbsPerMeal = Math.max(20, Math.round((calories * 0.4) / 4 / 4))
-  const fatPerMeal = Math.max(8, Math.round((calories * 0.3) / 4 / 9))
-  const portions = safeAdults > 1 ? ` (x${safeAdults})` : ''
-
-  const dayMeals = getFallbackMeals(dietaryPreference)
-
-  const makeMeal = (idx: number): MealEntry => {
-    const [name, ingredients] = dayMeals[idx]
-    return {
-      name: `${name}${portions}`,
-      ingredients: [...ingredients],
-      macros: {
-        protein: proteinPerMeal,
-        carbs: carbsPerMeal,
-        fat: fatPerMeal,
-      },
-      prep_time: '15-25 min',
-    }
-  }
-
-  return Array.from({ length: 5 }, (_, i) => ({
-    day: `Day ${i + 1}`,
-    meals: {
-      breakfast: makeMeal(i * 4),
-      lunch: makeMeal(i * 4 + 1),
-      dinner: makeMeal(i * 4 + 2),
-      snack: makeMeal(i * 4 + 3),
-    },
-  }))
-}
-
 export const maxDuration = 60
 
 export async function GET(req: Request) {
@@ -602,13 +449,6 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   const requestId = req.headers.get('x-request-id') ?? crypto.randomUUID()
-  let requestBody: {
-    calorieTarget?: number
-    preferences?: string
-    dietaryPreference?: DietaryPreference
-    mealsPerDay?: number
-    adults?: number
-  } | null = null
 
   try {
     const anthropicKey = process.env.ANTHROPIC_API_KEY
@@ -661,7 +501,6 @@ export async function POST(req: Request) {
 
     const { calorieTarget, preferences, dietaryPreference: rawDietaryPreference, mealsPerDay, adults } = await req.json()
     const dietaryPreference = normalizeDietaryPreference(rawDietaryPreference)
-    requestBody = { calorieTarget, preferences, dietaryPreference, mealsPerDay, adults }
 
     const anthropic = new Anthropic({
   apiKey: anthropicKey,
@@ -792,44 +631,14 @@ Return ONLY JSON in this format:
     const isBillingIssue = isLikelyBillingProviderError(details)
 
     if (isBillingIssue) {
-      try {
-
-        const calorieTarget = Number(requestBody?.calorieTarget) || 2200
-        const adults = Number(requestBody?.adults) || 1
-        const preferences =
-          typeof requestBody?.preferences === 'string'
-            ? requestBody.preferences.trim()
-            : ''
-        const dietaryPreference = requestBody?.dietaryPreference ?? 'none'
-        const preferenceExclusions = getPreferenceExclusions(preferences)
-        const combinedExclusions = getCombinedExclusions(dietaryPreference, preferenceExclusions)
-
-        const plan = buildFallbackMealPlan(calorieTarget, adults, dietaryPreference)
-        const validatedPlan = filterMealPlanForExclusions(plan, combinedExclusions)
-        const ingredients: string[] = []
-
-        validatedPlan.forEach((day) => {
-          Object.values(day.meals).forEach((meal) => {
-            meal.ingredients.forEach((ingredient) => ingredients.push(ingredient))
-          })
-        })
-
-        const groceryList = groupIngredients(ingredients)
-
-        return NextResponse.json(
-          {
-            source: 'fallback',
-            plan: validatedPlan,
-            grocery_list: groceryList,
-            preferences: preferences || dietaryPreference !== 'none' ? { text: preferences, dietaryPreference } : null,
-            adults,
-            warning: 'Fallback meal plan used because AI credits are unavailable.',
-          },
-          { status: 200 },
-        )
-      } catch (fallbackErr) {
-        console.error('Fallback failed:', safeError(fallbackErr))
-      }
+      return NextResponse.json(
+        {
+          error: 'Meal planner is temporarily unavailable. Please try again later.',
+          code: 'provider_unavailable',
+          requestId,
+        },
+        { status: 503 },
+      )
     }
 
     const publicError = getPublicMealPlanError(err)

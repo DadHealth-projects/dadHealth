@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+import ts from 'typescript';
+
+const source = readFileSync(
+  new URL('../src/app/api/generate-meal-plan/route.ts', import.meta.url),
+  'utf8'
+);
+
+const compiled = ts.transpileModule(source, {
+  compilerOptions: {
+    module: ts.ModuleKind.CommonJS,
+    target: ts.ScriptTarget.ES2022,
+    esModuleInterop: true,
+  },
+}).outputText;
+
+const userId = '11111111-1111-4111-8111-111111111111';
+
+const plan = Array.from({ length: 5 }, (_, index) => ({
+  day: 'Day ' + (index + 1),
+  meals: {
+    lunch: {
+      name: 'Synthetic test meal',
+      ingredients: ['Rice', 'Chicken'],
+      macros: { protein: 30, carbs: 40, fat: 10 },
+      prep_time: '20 min',
+    },
+  },
+}));
+
+function setup(options = {}) {
+  const calls = { provider: 0, inserts: [] };
+
+  const admin = {
+    auth: {
+      async getUser() {
+        return {
+          data: {
+            user: options.unauthorized ? null : { id: userId },
+          },
+        };
+      },
+    },
+    from(table) {
+      assert.equal(table, 'meal_plans');
+      return {
+        insert(row) {
+          calls.inserts.push(row);
+          return {
+            select() {
+              return {
+                async single() {
+                  return {
+                    data: options.writeError
+                      ? null
+                      : { id: 'synthetic-plan', ...row },
+                    error: options.writeError
+                      ? new Error('Database unavailable')
+                      : null,
+                  };
+                },
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+
+  class MockAnthropic {
+    messages = {
+      async create() {
+        calls.provider += 1;
+        if (options.providerError) {
+          throw options.providerError;
+        }
+        return {
+          content: [{
+            type: 'text',
+            text: options.invalidJson
+              ? 'invalid response'
+              : JSON.stringify(plan),
+          }],
+        };
+      },
+    };
+  }
+
+  const dependencies = {
+    'next/server': {
+      NextResponse: {
+        json(body, options = {}) {
+          return Response.json(body, {
+            status: options.status ?? 200,
+            headers: options.headers,
+          });
+        },
+      },
+    },
+    '@anthropic-ai/sdk': MockAnthropic,
+    '@supabase/supabase-js': {
+      createClient: () => admin,
+    },
+    '@/lib/native-subscriptions/store': {
+      async getSubscriptionSummary() {
+        if (options.entitlementError) {
+          throw new Error('Entitlement unavailable');
+        }
+        return { isPro: !options.free };
+      },
+    },
+    '@/utils/supabase/admin': {
+      createAdminSupabaseClient: () => admin,
+    },
+    '@/utils/supabase/server': {
+      createServerSupabaseClient: async () => admin,
+    },
+    '@/lib/safeError': {
+      safeError: () => ({ message: 'Synthetic test error' }),
+    },
+  };
+
+  const module = { exports: {} };
+
+  vm.runInNewContext(compiled, {
+    module,
+    exports: module.exports,
+    process: {
+      env: {
+        ANTHROPIC_API_KEY: 'synthetic-key',
+        NEXT_PUBLIC_SUPABASE_URL: 'https://fixture.invalid',
+        SUPABASE_SERVICE_ROLE_KEY: 'synthetic-role-key',
+      },
+    },
+    console: { error() {}, log() {}, warn() {} },
+    require(name) {
+      assert.ok(
+        Object.hasOwn(dependencies, name),
+        'Unexpected dependency: ' + name
+      );
+      return dependencies[name];
+    },
+  });
+
+  const request = new Request(
+    'https://fixture.invalid/api/generate-meal-plan',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer synthetic-token',
+        'Content-Type': 'application/json',
+        'X-Request-Id': 'meal-plan-regression',
+      },
+      body: JSON.stringify({
+        calorieTarget: 2200,
+        dietaryPreference: 'none',
+        preferences: '',
+        mealsPerDay: 4,
+        adults: 1,
+      }),
+    }
+  );
+
+  return {
+    calls,
+    execute: () => module.exports.POST(request),
+  };
+}
+
+test('provider billing error never returns a fallback plan', async () => {
+  const providerError = Object.assign(
+    new Error('Your credit balance is too low'),
+    { status: 400 }
+  );
+
+  const { calls, execute } = setup({ providerError });
+  const response = await execute();
+  const body = await response.json();
+
+  assert.equal(response.status, 503);
+  assert.equal(body.code, 'provider_unavailable');
+  assert.equal(body.requestId, 'meal-plan-regression');
+  assert.equal(body.plan, undefined);
+  assert.equal(body.grocery_list, undefined);
+  assert.equal(body.source, undefined);
+  assert.doesNotMatch(body.error, /credit|billing|balance/i);
+  assert.equal(calls.provider, 1);
+  assert.equal(calls.inserts.length, 0);
+});
+
+test('successful generation saves and returns the provider plan', async () => {
+  const { calls, execute } = setup();
+  const response = await execute();
+  const body = await response.json();
+
+  assert.equal(response.status, 200);
+  assert.equal(body.source, 'ai_generated');
+  assert.deepEqual(body.plan, plan);
+  assert.equal(calls.provider, 1);
+  assert.equal(calls.inserts.length, 1);
+  assert.equal(calls.inserts[0].user_id, userId);
+  assert.equal(calls.inserts[0].source, 'ai_generated');
+});
+
+for (const scenario of [
+  { name: 'Unauthorized user', unauthorized: true, status: 401 },
+  { name: 'Free user', free: true, status: 403 },
+  { name: 'Entitlement failure', entitlementError: true, status: 503 },
+]) {
+  test(scenario.name + ' cannot generate or save a plan', async () => {
+    const { calls, execute } = setup(scenario);
+    const response = await execute();
+
+    assert.equal(response.status, scenario.status);
+    assert.equal(calls.provider, 0);
+    assert.equal(calls.inserts.length, 0);
+  });
+}
+
+test('invalid provider JSON never saves a plan', async () => {
+  const { calls, execute } = setup({ invalidJson: true });
+  const response = await execute();
+  const body = await response.json();
+
+  assert.equal(response.status, 502);
+  assert.equal(body.plan, undefined);
+  assert.equal(calls.inserts.length, 0);
+});
+
+test('failed database write never reports successful generation', async () => {
+  const { calls, execute } = setup({ writeError: true });
+  const response = await execute();
+  const body = await response.json();
+
+  assert.equal(response.status, 500);
+  assert.equal(body.plan, undefined);
+  assert.equal(calls.inserts.length, 1);
+});
