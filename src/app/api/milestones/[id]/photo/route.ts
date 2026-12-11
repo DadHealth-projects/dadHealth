@@ -96,14 +96,9 @@ export async function POST(
     return NextResponse.json({ error: "Unable to save milestone photo" }, { status: 500 });
   }
 
-  const {
-    data: { publicUrl },
-  } = admin.storage.from(MILESTONE_PHOTO_BUCKET).getPublicUrl(path);
-
-  const versionedUrl = `${publicUrl}?v=${Date.now()}`;
   const { error: updateError } = await admin
     .from("milestones")
-    .update({ photo_url: versionedUrl })
+    .update({ photo_url: path })
     .eq("id", id)
     .eq("user_id", auth.user.id);
 
@@ -111,7 +106,7 @@ export async function POST(
     return NextResponse.json({ error: "Unable to update milestone" }, { status: 500 });
   }
 
-  return NextResponse.json({ photo_url: versionedUrl });
+  return NextResponse.json({ photo_url: path });
 }
 
 export async function DELETE(
