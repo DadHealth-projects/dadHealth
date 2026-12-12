@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
 import jwt from 'jsonwebtoken';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 
 const require = createRequire(import.meta.url);
 const masterKey = 'synthetic-admin-master-key';
@@ -16,7 +16,79 @@ const derivedSigningKey = createHmac('sha256', signingKey)
   .update(masterKey, 'utf8')
   .digest();
 
-async function loadSession(overrides = {}) {
+function createSessionDatabase() {
+  const rows = new Map();
+  const calls = [];
+  const failures = new Set();
+  let now = Date.now();
+
+  return {
+    rows,
+    calls,
+    failures,
+
+    advance(ms) {
+      now += ms;
+    },
+
+    async rpc(name, args) {
+      calls.push({ name, args: { ...args } });
+
+      if (failures.has(name)) {
+        return {
+          data: null,
+          error: { message: 'Synthetic private database error' },
+        };
+      }
+
+      const hash = args.p_token_hash;
+
+      assert.match(hash, /^[0-9a-f]{64}$/);
+
+      switch (name) {
+        case 'create_admin_session':
+          assert.match(
+            args.p_credential_fingerprint,
+            /^[0-9a-f]{64}$/
+          );
+
+          assert.equal(rows.has(hash), false);
+
+          rows.set(hash, {
+            fingerprint: args.p_credential_fingerprint,
+            expiresAt: now + 28800000,
+          });
+
+          return { data: true, error: null };
+
+        case 'verify_admin_session': {
+          const row = rows.get(hash);
+
+          return {
+            data: Boolean(
+              row &&
+              row.fingerprint === args.p_credential_fingerprint &&
+              row.expiresAt > now
+            ),
+            error: null,
+          };
+        }
+
+        case 'revoke_admin_session':
+          rows.delete(hash);
+          return { data: true, error: null };
+
+        default:
+          assert.fail('Unexpected RPC: ' + name);
+      }
+    },
+  };
+}
+
+async function loadSession(
+  overrides = {},
+  database = createSessionDatabase()
+) {
   const source = await readFile(
     new URL('../src/lib/admin/session.ts', import.meta.url),
     'utf8',
@@ -43,8 +115,14 @@ async function loadSession(overrides = {}) {
     },
     require(name) {
       if (name === 'server-only') return {};
+
+      if (name === '@/utils/supabase/admin') {
+        return {
+          createAdminSupabaseClient: () => database,
+        };
+      }
       assert.ok(
-        ['node:crypto', 'jsonwebtoken'].includes(name),
+        name === 'node:crypto',
         `Unexpected dependency: ${name}`,
       );
       return require(name);
@@ -66,116 +144,133 @@ test('admin login accepts only the configured master credential', async () => {
   }
 });
 
-test('admin session is signed, separate from master key and expires in eight hours', async () => {
-  const session = await loadSession();
-  const token = session.createAdminSession();
+test(
+  'admin session is random, separate from credentials and stored only as a hash',
+  async () => {
+    const database = createSessionDatabase();
+    const session = await loadSession({}, database);
 
-  assert.equal(typeof token, 'string');
-  assert.notEqual(token, masterKey);
-  assert.equal(token.includes(masterKey), false);
+    const token = await session.createAdminSession();
+    const second = await session.createAdminSession();
 
-  const payload = jwt.verify(token, derivedSigningKey, {
-    algorithms: ['HS256'],
-  });
+    assert.match(token, /^[0-9a-f]{64}$/);
+    assert.notEqual(token, second);
+    assert.notEqual(token, masterKey);
+    assert.notEqual(token, signingKey);
+    assert.equal(session.ADMIN_SESSION_TTL_SECONDS, 28800);
 
-  assert.equal(payload.purpose, 'admin_session');
-  assert.equal(payload.exp - payload.iat, 28800);
-  assert.equal(JSON.stringify(payload).includes(masterKey), false);
-  assert.equal(JSON.stringify(payload).includes(signingKey), false);
-  assert.equal(session.verifyAdminSession(token), true);
-});
+    const hash = createHash('sha256')
+      .update(token, 'utf8')
+      .digest('hex');
 
-test('admin session rejects missing, malformed, legacy and tampered credentials', async () => {
-  const session = await loadSession();
-  const token = session.createAdminSession();
-  const [header, body, signature] = token.split('.');
-  const changed = signature[0] === 'a' ? 'b' : 'a';
-  const tampered = `${header}.${body}.${changed}${signature.slice(1)}`;
+    assert.equal(database.rows.has(hash), true);
+    assert.equal(database.rows.has(token), false);
 
-  for (const value of [
-    undefined, null, '', masterKey, 'invalid.token',
-    tampered, `${token}.extra`, 123, {},
-  ]) {
-    assert.equal(session.verifyAdminSession(value), false);
-  }
-});
-
-test('admin session rejects expired, wrong-purpose and incorrectly signed tokens', async () => {
-  const session = await loadSession();
-
-  const now = Math.floor(Date.now() / 1000);
-
-  const valid = jwt.sign(
-    { purpose: 'admin_session', iat: now },
-    derivedSigningKey,
-    { algorithm: 'HS256', expiresIn: 28800 },
-  );
-
-  assert.equal(session.verifyAdminSession(valid), true);
-
-  const tokens = [
-    ['expired', jwt.sign({
-      purpose: 'admin_session',
-      iat: now - 28860,
-    }, derivedSigningKey, {
-      algorithm: 'HS256',
-      expiresIn: 28800,
-    })],
-    ['wrong purpose', jwt.sign({
-      purpose: 'other',
-      iat: now,
-    }, derivedSigningKey, {
-      expiresIn: 28800,
-    })],
-    ['wrong signature', jwt.sign({
-      purpose: 'admin_session',
-      iat: now,
-    }, 'wrong-signing-key', {
-      expiresIn: 28800,
-    })],
-    ['missing expiry', jwt.sign({
-      purpose: 'admin_session',
-      iat: now,
-    }, derivedSigningKey)],
-    ['unsupported algorithm', jwt.sign({
-      purpose: 'admin_session',
-      iat: now,
-    }, derivedSigningKey, {
-      algorithm: 'HS384',
-      expiresIn: 28800,
-    })],
-    ['future issued', jwt.sign({
-      purpose: 'admin_session',
-      iat: now + 3600,
-    }, derivedSigningKey, {
-      expiresIn: 28800,
-    })],
-    ['excessive lifetime', jwt.sign({
-      purpose: 'admin_session',
-      iat: now,
-    }, derivedSigningKey, {
-      expiresIn: 57600,
-    })],
-    ['previous signing scheme', jwt.sign({
-      purpose: 'admin_session',
-      iat: now,
-    }, signingKey, {
-      expiresIn: 28800,
-    })],
-  ];
-
-  for (const [scenario, token] of tokens) {
     assert.equal(
-      session.verifyAdminSession(token),
-      false,
-      scenario,
+      database.rows.get(hash).fingerprint,
+      derivedSigningKey.toString('hex')
     );
+
+    assert.equal(
+      JSON.stringify(database.calls).includes(token),
+      false
+    );
+
+    assert.equal(
+      JSON.stringify(database.calls).includes(masterKey),
+      false
+    );
+
+    assert.equal(
+      JSON.stringify(database.calls).includes(signingKey),
+      false
+    );
+
+    assert.equal(await session.verifyAdminSession(token), true);
+    assert.equal(await session.verifyAdminSession(second), true);
   }
+);
+
+test(
+  'admin session rejects missing, malformed, legacy and tampered credentials',
+  async () => {
+    const database = createSessionDatabase();
+    const session = await loadSession({}, database);
+    const token = await session.createAdminSession();
+
+    const tampered =
+      (token[0] === 'a' ? 'b' : 'a') + token.slice(1);
+
+    for (const value of [
+      undefined, null, '', masterKey, 'invalid.token',
+      tampered, token + '.extra', 123, {},
+      'f'.repeat(64),
+    ]) {
+      assert.equal(
+        await session.verifyAdminSession(value),
+        false
+      );
+    }
+  }
+);
+
+test(
+  'all legacy JWT sessions are rejected regardless of claims or signature',
+  async () => {
+    const database = createSessionDatabase();
+    const session = await loadSession({}, database);
+    const now = Math.floor(Date.now() / 1000);
+
+    const scenarios = [
+      [{ purpose: 'admin_session', iat: now },
+        derivedSigningKey, { expiresIn: 28800 }],
+      [{ purpose: 'admin_session', iat: now - 28860 },
+        derivedSigningKey, { expiresIn: 28800 }],
+      [{ purpose: 'other', iat: now },
+        derivedSigningKey, { expiresIn: 28800 }],
+      [{ purpose: 'admin_session', iat: now },
+        'wrong-key', { expiresIn: 28800 }],
+      [{ purpose: 'admin_session', iat: now },
+        derivedSigningKey, {}],
+      [{ purpose: 'admin_session', iat: now },
+        derivedSigningKey,
+        { algorithm: 'HS384', expiresIn: 28800 }],
+      [{ purpose: 'admin_session', iat: now + 3600 },
+        derivedSigningKey, { expiresIn: 28800 }],
+      [{ purpose: 'admin_session', iat: now },
+        derivedSigningKey, { expiresIn: 57600 }],
+      [{ purpose: 'admin_session', iat: now },
+        signingKey, { expiresIn: 28800 }],
+    ];
+
+    for (const [payload, key, options] of scenarios) {
+      const token = jwt.sign(payload, key, options);
+
+      assert.equal(
+        await session.verifyAdminSession(token),
+        false
+      );
+    }
+
+    assert.equal(database.calls.length, 0);
+  }
+);
+
+test('opaque sessions expire at eight hours', async () => {
+  const database = createSessionDatabase();
+  const session = await loadSession({}, database);
+  const token = await session.createAdminSession();
+
+  database.advance(28799999);
+  assert.equal(await session.verifyAdminSession(token), true);
+
+  database.advance(1);
+  assert.equal(await session.verifyAdminSession(token), false);
 });
 
 test('admin authentication fails closed with missing or unsafe configuration', async () => {
   const valid = await loadSession();
-  const token = valid.createAdminSession();
+  const token = await valid.createAdminSession();
 
   for (const overrides of [
     { ADMIN_SECRET_KEY: undefined },
@@ -197,29 +292,31 @@ test('admin authentication fails closed with missing or unsafe configuration', a
       false,
     );
 
-    assert.equal(session.verifyAdminSession(token), false);
-    assert.throws(() => session.createAdminSession());
+    assert.equal(await session.verifyAdminSession(token), false);
+    await assert.rejects(session.createAdminSession());
   }
 });
 
 test('rotating the signing secret invalidates previous sessions', async () => {
-  const original = await loadSession();
+  const database = createSessionDatabase();
+  const original = await loadSession({}, database);
   const rotated = await loadSession({
     ADMIN_SESSION_SECRET: 'different-synthetic-signing-key-for-tests',
-  });
+  }, database);
 
-  const token = original.createAdminSession();
+  const token = await original.createAdminSession();
 
-  assert.equal(original.verifyAdminSession(token), true);
-  assert.equal(rotated.verifyAdminSession(token), false);
+  assert.equal(await original.verifyAdminSession(token), true);
+  assert.equal(await rotated.verifyAdminSession(token), false);
   assert.equal(
-    rotated.verifyAdminSession(rotated.createAdminSession()),
+    await rotated.verifyAdminSession(await rotated.createAdminSession()),
     true,
   );
 });
 
 async function loadAuthRoute(overrides = {}, rateOptions = {}) {
-  const session = await loadSession(overrides);
+  const database = createSessionDatabase();
+  const session = await loadSession(overrides, database);
   const source = await readFile(
     new URL('../src/app/api/admin/auth/route.ts', import.meta.url),
     'utf8',
@@ -309,7 +406,7 @@ async function loadAuthRoute(overrides = {}, rateOptions = {}) {
     },
   });
 
-  return { route: exports, state, session };
+  return { route: exports, state, session, database };
 }
 
 function loginRequest(body) {
@@ -320,7 +417,7 @@ function loginRequest(body) {
   });
 }
 
-test('admin login issues a valid signed cookie with secure attributes', async () => {
+test('admin login issues a valid opaque cookie with secure attributes', async () => {
   const { route, state, session } = await loadAuthRoute();
 
   const response = await route.POST(loginRequest({ key: masterKey }));
@@ -330,7 +427,7 @@ test('admin login issues a valid signed cookie with secure attributes', async ()
   assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
   assert.equal(state.writes, 1);
   assert.notEqual(state.cookie, masterKey);
-  assert.equal(session.verifyAdminSession(state.cookie), true);
+  assert.equal(await session.verifyAdminSession(state.cookie), true);
 
   assert.deepEqual({ ...state.options }, {
     httpOnly: true,
@@ -377,7 +474,10 @@ test('admin login rejects malformed requests without issuing cookies', async () 
 });
 
 test('admin session endpoint rejects legacy, expired and invalid cookies', async () => {
-  const { route, state } = await loadAuthRoute();
+  const { route, state, session, database } = await loadAuthRoute();
+
+  const expiredOpaque = await session.createAdminSession();
+  database.advance(28800000);
 
   const expired = jwt.sign(
     {
@@ -389,7 +489,7 @@ test('admin session endpoint rejects legacy, expired and invalid cookies', async
   );
 
   for (const cookie of [
-    undefined, '', masterKey, 'invalid.token', expired,
+    undefined, '', masterKey, 'invalid.token', expired, expiredOpaque,
   ]) {
     state.cookie = cookie;
     assert.equal((await route.GET()).status, 401);
@@ -422,6 +522,7 @@ test('admin logout removes the browser session and subsequent access is denied',
   );
   assert.equal((await route.GET()).status, 200);
 
+  const copiedSession = state.cookie;
   const response = await route.DELETE();
 
   assert.equal(response.status, 200);
@@ -429,6 +530,14 @@ test('admin logout removes the browser session and subsequent access is denied',
   assert.equal(state.deletes, 1);
   assert.equal(state.cookie, undefined);
   assert.equal((await route.GET()).status, 401);
+
+  state.cookie = copiedSession;
+
+  assert.equal(
+    (await route.GET()).status,
+    401,
+    'BUG-09: Copied session must not survive logout'
+  );
 });
 
 
@@ -591,31 +700,131 @@ test('session checks and logout do not consume login attempts', async () => {
 });
 
 test('rotating the master credential invalidates previous sessions', async () => {
-  const original = await loadSession();
+  const database = createSessionDatabase();
+  const original = await loadSession({}, database);
 
   const newMasterKey = 'rotated-synthetic-admin-master-key';
 
   const rotated = await loadSession({
     ADMIN_SECRET_KEY: newMasterKey,
-  });
+  }, database);
 
-  const oldToken = original.createAdminSession();
-  const newToken = rotated.createAdminSession();
+  const oldToken = await original.createAdminSession();
+  const newToken = await rotated.createAdminSession();
 
-  assert.equal(original.verifyAdminSession(oldToken), true);
+  assert.equal(await original.verifyAdminSession(oldToken), true);
   assert.equal(rotated.verifyAdminKey(masterKey), false);
   assert.equal(rotated.verifyAdminKey(newMasterKey), true);
-  assert.equal(rotated.verifyAdminSession(newToken), true);
+  assert.equal(await rotated.verifyAdminSession(newToken), true);
 
   assert.equal(
-    rotated.verifyAdminSession(oldToken),
+    await rotated.verifyAdminSession(oldToken),
     false,
     'Master credential rotation must invalidate old sessions',
   );
 
   assert.equal(
-    original.verifyAdminSession(newToken),
+    await original.verifyAdminSession(newToken),
     false,
     'Sessions issued under the new credential must reject the old configuration',
   );
+});
+
+
+test('BUG-09: independent logins receive different tokens', async () => {
+  const { route, state } = await loadAuthRoute();
+
+  assert.equal(
+    (await route.POST(loginRequest({ key: masterKey }))).status,
+    200
+  );
+
+  const first = state.cookie;
+
+  assert.equal(
+    (await route.POST(loginRequest({ key: masterKey }))).status,
+    200
+  );
+
+  const second = state.cookie;
+  assert.notEqual(first, second);
+
+  assert.equal((await route.DELETE()).status, 200);
+
+  state.cookie = first;
+  assert.equal((await route.GET()).status, 200);
+
+  state.cookie = second;
+  assert.equal((await route.GET()).status, 401);
+});
+
+test('session creation failure returns 503 without issuing cookie', async () => {
+  const { route, state, database } = await loadAuthRoute();
+
+  database.failures.add('create_admin_session');
+
+  const response = await route.POST(
+    loginRequest({ key: masterKey })
+  );
+
+  assert.equal(response.status, 503);
+  assert.equal(state.writes, 0);
+  assert.equal(state.cookie, undefined);
+  assert.equal(database.rows.size, 0);
+  assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+  assert.doesNotMatch(await response.text(), /private database error/);
+});
+
+test('session verification failure returns 503 and retains cookie', async () => {
+  const { route, state, database } = await loadAuthRoute();
+
+  assert.equal(
+    (await route.POST(loginRequest({ key: masterKey }))).status,
+    200
+  );
+
+  const token = state.cookie;
+  database.failures.add('verify_admin_session');
+
+  const response = await route.GET();
+
+  assert.equal(response.status, 503);
+  assert.equal(state.cookie, token);
+  assert.equal(state.deletes, 0);
+  assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+  assert.doesNotMatch(await response.text(), /private database error/);
+
+  database.failures.clear();
+
+  assert.equal((await route.GET()).status, 200);
+});
+
+test('failed logout retains session for retry and successful retry revokes it', async () => {
+  const { route, state, database } = await loadAuthRoute();
+
+  assert.equal(
+    (await route.POST(loginRequest({ key: masterKey }))).status,
+    200
+  );
+
+  const token = state.cookie;
+  database.failures.add('revoke_admin_session');
+
+  const response = await route.DELETE();
+
+  assert.equal(response.status, 503);
+  assert.equal(state.cookie, token);
+  assert.equal(state.deletes, 0);
+  assert.equal(response.headers.get('Cache-Control'), 'private, no-store');
+  assert.doesNotMatch(await response.text(), /private database error/);
+
+  database.failures.clear();
+
+  assert.equal((await route.GET()).status, 200);
+  assert.equal((await route.DELETE()).status, 200);
+  assert.equal(state.deletes, 1);
+
+  state.cookie = token;
+
+  assert.equal((await route.GET()).status, 401);
 });

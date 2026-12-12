@@ -5,6 +5,7 @@ import {
   ADMIN_SESSION_COOKIE,
   ADMIN_SESSION_TTL_SECONDS,
   createAdminSession,
+  revokeAdminSession,
   isAdminAuthConfigured,
   verifyAdminKey,
   verifyAdminSession,
@@ -21,7 +22,21 @@ export async function GET() {
   const cookieStore = await cookies();
   const session = cookieStore.get(ADMIN_SESSION_COOKIE)?.value;
 
-  if (verifyAdminSession(session)) {
+  let authenticated: boolean;
+
+  try {
+    authenticated = await verifyAdminSession(session);
+  } catch {
+    return NextResponse.json(
+      { error: "Administrator session temporarily unavailable" },
+      {
+        status: 503,
+        headers: { "Cache-Control": "private, no-store" },
+      },
+    );
+  }
+
+  if (authenticated) {
     return NextResponse.json(
       { ok: true },
       { headers: { "Cache-Control": "private, no-store" } },
@@ -95,7 +110,21 @@ export async function POST(req: Request) {
 
   const cookieStore = await cookies();
 
-  cookieStore.set(ADMIN_SESSION_COOKIE, createAdminSession(), {
+  let session: string;
+
+  try {
+    session = await createAdminSession();
+  } catch {
+    return NextResponse.json(
+      { error: "Administrator login temporarily unavailable" },
+      {
+        status: 503,
+        headers: { "Cache-Control": "private, no-store" },
+      },
+    );
+  }
+
+  cookieStore.set(ADMIN_SESSION_COOKIE, session, {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "strict",
@@ -111,6 +140,20 @@ export async function POST(req: Request) {
 
 export async function DELETE() {
   const cookieStore = await cookies();
+  const session = cookieStore.get(ADMIN_SESSION_COOKIE)?.value;
+
+  try {
+    await revokeAdminSession(session);
+  } catch {
+    return NextResponse.json(
+      { error: "Administrator logout temporarily unavailable" },
+      {
+        status: 503,
+        headers: { "Cache-Control": "private, no-store" },
+      },
+    );
+  }
+
   cookieStore.delete(ADMIN_SESSION_COOKIE);
 
   return NextResponse.json(
