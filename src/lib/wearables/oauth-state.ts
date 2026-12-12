@@ -10,11 +10,10 @@ type StatePayload = {
 function getSecret() {
   const secret =
     process.env.OAUTH_STATE_SECRET ||
-    process.env.WEARABLE_TOKEN_ENCRYPTION_KEY ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY;
+    process.env.WEARABLE_TOKEN_ENCRYPTION_KEY;
 
   if (!secret) {
-    throw new Error("Missing OAUTH_STATE_SECRET or SUPABASE_SERVICE_ROLE_KEY");
+    throw new Error("Missing OAUTH_STATE_SECRET or WEARABLE_TOKEN_ENCRYPTION_KEY");
   }
 
   return secret;

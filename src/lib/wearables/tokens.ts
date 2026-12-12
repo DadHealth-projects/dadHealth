@@ -4,12 +4,10 @@ const PREFIX = "v1";
 const ALGORITHM = "aes-256-gcm";
 
 function getKey() {
-  const configured = process.env.WEARABLE_TOKEN_ENCRYPTION_KEY;
-  const fallback = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const secret = configured || fallback;
+  const secret = process.env.WEARABLE_TOKEN_ENCRYPTION_KEY;
 
   if (!secret) {
-    throw new Error("Missing WEARABLE_TOKEN_ENCRYPTION_KEY or SUPABASE_SERVICE_ROLE_KEY");
+    throw new Error("Missing WEARABLE_TOKEN_ENCRYPTION_KEY");
   }
 
   return crypto.createHash("sha256").update(secret).digest();
