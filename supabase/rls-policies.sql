@@ -1,3 +1,10 @@
+-- SEC-01 / BUG-02: database setup limitation
+-- This legacy SQL file is not a complete production schema.
+-- Catalogue security requires the existing Dad Dates ownership
+-- definitions, account privacy foundation and hardened complete_task RPC.
+-- See migrations/20261211130000_catalogue_least_privilege.sql.
+-- Do not use this file alone to provision a production database.
+
 -- DAD HEALTH COMPLETE ROW LEVEL SECURITY POLICIES
 -- All 26 tables with full RLS enforcement
 -- Run in Supabase SQL Editor after schema creation
