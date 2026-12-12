@@ -131,6 +131,50 @@ export async function POST(req: Request) {
       return errorResponse("pro_required", "AI workout generation requires Dad Health Pro.", 403, requestId);
     }
 
+    const quota = await admin.rpc("consume_ai_generation_rate_limit", {
+      p_user_id: user.id,
+      p_generation_type: "workout",
+    });
+
+    const limit = Array.isArray(quota.data) && quota.data.length === 1
+      ? quota.data[0]
+      : null;
+
+    if (
+      quota.error ||
+      !limit ||
+      typeof limit.allowed !== "boolean" ||
+      !Number.isInteger(limit.retry_after_seconds) ||
+      (limit.allowed
+        ? limit.retry_after_seconds !== 0
+        : limit.retry_after_seconds < 1 || limit.retry_after_seconds > 3600)
+    ) {
+      return NextResponse.json(
+        {
+          code: "temporarily_unavailable",
+          error: "Workout generation is temporarily unavailable. Please try again.",
+          requestId,
+        },
+        { status: 503 },
+      );
+    }
+
+    if (!limit.allowed) {
+      return NextResponse.json(
+        {
+          code: "rate_limited",
+          error: "You have reached your hourly generation limit. Please wait and try again.",
+          requestId,
+        },
+        {
+          status: 429,
+          headers: {
+            "Retry-After": String(limit.retry_after_seconds),
+          },
+        },
+      );
+    }
+
     const anthropic = new Anthropic({ apiKey: anthropicKey });
     const prompt = `Generate a ${durationMins}-minute workout for a UK dad.
 Equipment: ${equipment}
