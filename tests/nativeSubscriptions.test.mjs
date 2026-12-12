@@ -224,11 +224,56 @@ test('membership uses one account-scoped joined snapshot; reactivation never sch
 });
 test('feedback API uses authenticated ownership, receipt-only response, safe conflicts and admin-only reads',async()=>{
  const {load,cancellation}=await cancellationModules();
- const jwt=(await import('jsonwebtoken')).default;
+ const crypto=await import('node:crypto');
+ const sessionRows=new Map();
+ let sessionNow=Date.now();
+ let sessionDatabaseFailure=false;
+
+ const sessionDatabase={
+  async rpc(name,args){
+   if(sessionDatabaseFailure){
+    return {data:null,error:{message:'Synthetic session database failure'}};
+   }
+
+   const hash=args.p_token_hash;
+   assert.match(hash,/^[0-9a-f]{64}$/);
+
+   if(name==='create_admin_session'){
+    assert.equal(sessionRows.has(hash),false);
+    sessionRows.set(hash,{
+     fingerprint:args.p_credential_fingerprint,
+     expiresAt:sessionNow+28800000,
+    });
+    return {data:true,error:null};
+   }
+
+   if(name==='verify_admin_session'){
+    const row=sessionRows.get(hash);
+    return {
+     data:Boolean(
+      row &&
+      row.fingerprint===args.p_credential_fingerprint &&
+      row.expiresAt>sessionNow
+     ),
+     error:null,
+    };
+   }
+
+   if(name==='revoke_admin_session'){
+    sessionRows.delete(hash);
+    return {data:true,error:null};
+   }
+
+   assert.fail('Unexpected session RPC: '+name);
+  },
+ };
+
  const session=await load('src/lib/admin/session.ts',{
   'server-only':{},
-  'node:crypto':await import('node:crypto'),
-  'jsonwebtoken':jwt,
+  'node:crypto':crypto,
+  '@/utils/supabase/admin':{
+   createAdminSupabaseClient:()=>sessionDatabase,
+  },
  });
  let loggedIn=true,cookie='ordinary',calls=[],rpcError=null,adminReads=0;
  const guard=await load('src/lib/admin/guard.ts',{
@@ -249,46 +294,46 @@ test('feedback API uses authenticated ownership, receipt-only response, safe con
  '@/lib/native-subscriptions/auth':{authenticateNativeSubscriptionRequest:async()=>loggedIn?{user:{id:'owner'},admin}:null},
  '@/lib/native-subscriptions/cancellation':cancellation,'@/lib/native-subscriptions/route-response':{nativeSubscriptionErrorResponse:()=>({status:503})}});
  const request={json:async()=>({...feedbackInput,userId:'attacker'})};
- const validSession=session.createAdminSession();
- const {createHmac}=await import('node:crypto');
- const derivedSigningKey=createHmac(
-  'sha256',
-  'synthetic-admin-session-signing-key-for-tests',
- )
-  .update('admin-session-signing-v1\0','utf8')
-  .update('test-admin','utf8')
-  .digest();
+ const expiredSession=await session.createAdminSession();
 
- const validPayload=jwt.verify(validSession,derivedSigningKey,{
-  algorithms:['HS256'],
- });
- assert.equal(validPayload.purpose,'admin_session');
- assert.equal(validPayload.exp-validPayload.iat,28800);
+ sessionNow+=28800000;
 
- const expiredSession=jwt.sign(
-  {purpose:'admin_session',iat:Math.floor(Date.now()/1000)-28860},
-  derivedSigningKey,
-  {algorithm:'HS256',expiresIn:28800},
+ assert.equal(
+  await session.verifyAdminSession(expiredSession),
+  false
  );
 
- const expiredPayload=jwt.verify(expiredSession,derivedSigningKey,{
-  algorithms:['HS256'],
-  ignoreExpiration:true,
- });
- assert.equal(expiredPayload.purpose,'admin_session');
- assert.equal(expiredPayload.exp-expiredPayload.iat,28800);
- assert.ok(expiredPayload.exp<Math.floor(Date.now()/1000));
- assert.throws(
-  ()=>jwt.verify(expiredSession,derivedSigningKey,{algorithms:['HS256']}),
-  {name:'TokenExpiredError'},
+ const validSession=await session.createAdminSession();
+
+ assert.match(validSession,/^[0-9a-f]{64}$/);
+ assert.equal(session.ADMIN_SESSION_TTL_SECONDS,28800);
+
+ const validHash=crypto.createHash('sha256')
+  .update(validSession,'utf8')
+  .digest('hex');
+
+ assert.equal(sessionRows.has(validHash),true);
+ assert.equal(sessionRows.has(validSession),false);
+
+ assert.equal(
+  sessionRows.get(validHash).expiresAt-sessionNow,
+  28800000
  );
- const parts=validSession.split('.');
- parts[2]=(parts[2][0]==='A'?'B':'A')+parts[2].slice(1);
- const tamperedSession=parts.join('.');
+
+ assert.equal(
+  await session.verifyAdminSession(validSession),
+  true
+ );
+
+ const tamperedSession=
+  (validSession[0]==='a'?'b':'a')+validSession.slice(1);
+
+ const revokedSession=await session.createAdminSession();
+ await session.revokeAdminSession(revokedSession);
 
  for(const invalid of [
   undefined,'','ordinary','test-admin',
-  'malformed.token',expiredSession,tamperedSession,
+  'malformed.token',expiredSession,tamperedSession,revokedSession,
  ]){
   cookie=invalid;
   assert.equal((await route.GET()).status,403);
@@ -297,6 +342,14 @@ test('feedback API uses authenticated ownership, receipt-only response, safe con
  }
 
  cookie=validSession;
+ sessionDatabaseFailure=true;
+
+ assert.equal((await route.GET()).status,403);
+ assert.equal(calls.length,0);
+ assert.equal(adminReads,0);
+
+ sessionDatabaseFailure=false;
+
  loggedIn=false;
  assert.equal((await route.POST(request)).status,401);
  assert.equal(calls.length,0);
