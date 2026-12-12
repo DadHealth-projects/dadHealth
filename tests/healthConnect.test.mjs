@@ -115,6 +115,10 @@ test('Wearable sync authentication fails closed', async () => {
               return 'test-only';
             }
 
+            if (name === 'WEARABLE_TOKEN_ENCRYPTION_KEY') {
+              return 'fixture-dedicated-key';
+            }
+
             return undefined;
           },
         },
@@ -164,5 +168,43 @@ test('Wearable sync authentication fails closed', async () => {
     } else {
       assert.deepEqual(body.results, []);
     }
+  }
+});
+
+test('Wearable sync refuses startup without dedicated encryption key', async () => {
+  const { stripTypeScriptTypes } = await import('node:module');
+  const { runInNewContext } = await import('node:vm');
+
+  const wearableSync = await source('supabase/functions/wearable-sync/index.ts');
+  const executable = stripTypeScriptTypes(
+    wearableSync.replace(/^import .*;$/gm, '')
+  );
+
+  for (const missingKey of [undefined, '']) {
+    let clientCreated = false;
+    let serverStarted = false;
+
+    assert.throws(() => runInNewContext(executable, {
+      createClient() {
+        clientCreated = true;
+      },
+      Deno: {
+        env: {
+          get(name) {
+            return {
+              SUPABASE_URL: 'https://example.invalid',
+              SUPABASE_SERVICE_ROLE_KEY: 'fixture-service-role',
+              WEARABLE_TOKEN_ENCRYPTION_KEY: missingKey
+            }[name];
+          }
+        },
+        serve() {
+          serverStarted = true;
+        }
+      }
+    }), /Missing WEARABLE_TOKEN_ENCRYPTION_KEY/);
+
+    assert.equal(clientCreated, false);
+    assert.equal(serverStarted, false);
   }
 });

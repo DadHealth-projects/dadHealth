@@ -1,5 +1,9 @@
 import path from "path";
 
+if (!process.env.WEARABLE_TOKEN_ENCRYPTION_KEY) {
+  throw new Error("Missing WEARABLE_TOKEN_ENCRYPTION_KEY");
+}
+
 /** @type {import('next').NextConfig} */
 const securityHeaders = [
   { key: "X-Frame-Options", value: "DENY" },
