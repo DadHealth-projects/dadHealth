@@ -1,11 +1,11 @@
 import "server-only";
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
-import jwt from "jsonwebtoken";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createAdminSupabaseClient } from "@/utils/supabase/admin";
 
 export const ADMIN_SESSION_COOKIE = "admin_session";
 export const ADMIN_SESSION_TTL_SECONDS = 8 * 60 * 60;
 
-const SESSION_PURPOSE = "admin_session";
+const SESSION_TOKEN_PATTERN = /^[0-9a-f]{64}$/;
 
 function secureEqual(left: string, right: string): boolean {
   const leftHash = createHash("sha256").update(left, "utf8").digest();
@@ -32,7 +32,7 @@ function getConfig() {
     .update(masterKey, "utf8")
     .digest();
 
-  return { masterKey, signingKey: sessionSigningKey };
+  return { masterKey, credentialFingerprint: sessionSigningKey.toString("hex") };
 }
 
 export function isAdminAuthConfigured(): boolean {
@@ -50,59 +50,88 @@ export function verifyAdminKey(value: unknown): boolean {
   );
 }
 
-export function createAdminSession(): string {
+function isSessionToken(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length === 64 &&
+    SESSION_TOKEN_PATTERN.test(value)
+  );
+}
+
+function hashSessionToken(token: string): string {
+  return createHash("sha256")
+    .update(token, "utf8")
+    .digest("hex");
+}
+
+export async function createAdminSession(): Promise<string> {
   const config = getConfig();
 
   if (!config) {
     throw new Error("Admin authentication is not configured");
   }
 
-  return jwt.sign(
-    { purpose: SESSION_PURPOSE },
-    config.signingKey,
+  const token = randomBytes(32).toString("hex");
+  const admin = createAdminSupabaseClient();
+
+  const { data, error } = await admin.rpc(
+    "create_admin_session",
     {
-      algorithm: "HS256",
-      expiresIn: ADMIN_SESSION_TTL_SECONDS,
+      p_token_hash: hashSessionToken(token),
+      p_credential_fingerprint: config.credentialFingerprint,
     },
   );
+
+  if (error || data !== true) {
+    throw new Error("Administrator session creation failed");
+  }
+
+  return token;
 }
 
-export function verifyAdminSession(value: unknown): boolean {
+export async function verifyAdminSession(
+  value: unknown,
+): Promise<boolean> {
   const config = getConfig();
 
-  if (
-    !config ||
-    typeof value !== "string" ||
-    !value ||
-    value.length > 4096
-  ) {
+  if (!config || !isSessionToken(value)) {
     return false;
   }
 
-  try {
-    const payload = jwt.verify(value, config.signingKey, {
-      algorithms: ["HS256"],
-    });
+  const admin = createAdminSupabaseClient();
 
-    if (!payload || typeof payload !== "object") {
-      return false;
-    }
+  const { data, error } = await admin.rpc(
+    "verify_admin_session",
+    {
+      p_token_hash: hashSessionToken(value),
+      p_credential_fingerprint: config.credentialFingerprint,
+    },
+  );
 
-    const { purpose, iat, exp } = payload;
-    const now = Math.floor(Date.now() / 1000);
+  if (error || typeof data !== "boolean") {
+    throw new Error("Administrator session verification failed");
+  }
 
-    return (
-      purpose === SESSION_PURPOSE &&
-      typeof iat === "number" &&
-      typeof exp === "number" &&
-      Number.isSafeInteger(iat) &&
-      Number.isSafeInteger(exp) &&
-      iat > 0 &&
-      iat <= now &&
-      exp > now &&
-      exp - iat === ADMIN_SESSION_TTL_SECONDS
-    );
-  } catch {
-    return false;
+  return data;
+}
+
+export async function revokeAdminSession(
+  value: unknown,
+): Promise<void> {
+  if (!isSessionToken(value)) {
+    return;
+  }
+
+  const admin = createAdminSupabaseClient();
+
+  const { data, error } = await admin.rpc(
+    "revoke_admin_session",
+    {
+      p_token_hash: hashSessionToken(value),
+    },
+  );
+
+  if (error || data !== true) {
+    throw new Error("Administrator session revocation failed");
   }
 }
