@@ -60,7 +60,7 @@ export async function acquireAppleRevocationToken(code: string, expectedSubject:
 
 function unwrapWearableToken(value: string) {
   // Matches the installed v1 AES-GCM format in lib/wearables/tokens.ts.
-  const secret = process.env.WEARABLE_TOKEN_ENCRYPTION_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const secret = process.env.WEARABLE_TOKEN_ENCRYPTION_KEY;
   if (!secret) throw new PrivacyError('integration_key_required');
   const [version, iv, tag, ciphertext] = value.split('.');
   if (version !== 'v1' || !iv || !tag || !ciphertext) throw new PrivacyError('integration_token_unavailable');

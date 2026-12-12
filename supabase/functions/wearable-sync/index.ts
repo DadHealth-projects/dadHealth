@@ -25,6 +25,10 @@ if (!supabaseUrl || !supabaseServiceRoleKey) {
   throw new Error("Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY env vars");
 }
 
+if (!Deno.env.get("WEARABLE_TOKEN_ENCRYPTION_KEY")) {
+  throw new Error("Missing WEARABLE_TOKEN_ENCRYPTION_KEY");
+}
+
 const supabase = createClient(supabaseUrl, supabaseServiceRoleKey);
 
 Deno.serve(async (req) => {
@@ -329,9 +333,7 @@ async function decryptToken(value: string) {
 }
 
 async function getCryptoKey() {
-  const secret =
-    Deno.env.get("WEARABLE_TOKEN_ENCRYPTION_KEY") ||
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const secret = Deno.env.get("WEARABLE_TOKEN_ENCRYPTION_KEY");
   if (!secret) throw new Error("Missing token encryption key");
 
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
