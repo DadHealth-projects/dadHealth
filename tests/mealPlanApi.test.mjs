@@ -34,7 +34,38 @@ const plan = Array.from({ length: 5 }, (_, index) => ({
 function setup(options = {}) {
   const calls = { provider: 0, inserts: [] };
 
+
+  let quotaCount = 0;
+
   const admin = {
+    async rpc(name, args) {
+      assert.equal(name, 'consume_ai_generation_rate_limit');
+      assert.equal(args.p_user_id, userId);
+      assert.equal(args.p_generation_type, 'meal_plan');
+
+      if (options.quotaError) {
+        return {
+          data: null,
+          error: { message: 'Synthetic quota failure' }
+        };
+      }
+
+      if (options.malformedQuota) {
+        return { data: [], error: null };
+      }
+
+      quotaCount++;
+      const allowed = quotaCount <= 10;
+
+      return {
+        data: [{
+          allowed,
+          retry_after_seconds: allowed ? 0 : 3600
+        }],
+        error: null
+      };
+    },
+
     auth: {
       async getUser() {
         return {
