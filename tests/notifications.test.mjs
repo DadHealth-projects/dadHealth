@@ -45,6 +45,7 @@ test("OneSignal targets distinct recipients and preserves payload and idempotenc
       ONESIGNAL_REST_API_KEY: "test-key",
       NEXT_PUBLIC_SITE_URL: "https://example.test/",
     } },
+    AbortSignal,
     console: { info() {} },
     fetch: async (url, options) => {
       requests.push({ url, ...options, body: JSON.parse(options.body) });
@@ -163,7 +164,7 @@ test("Weekly Challenge notification is skipped when no active challenge exists",
 
   assert.match(
     dispatch,
-    /if \(type === "weekly_challenge"\)[\s\S]*?weeklyChallenge = cachedChallenge \?\? null;[\s\S]*?if \(!weeklyChallenge\) \{[\s\S]*?skipped \+= 1;[\s\S]*?continue;/,
+    /if \(type === "weekly_challenge"\)[\s\S]*?weeklyChallenge = await cachedChallenge;[\s\S]*?if \(!weeklyChallenge\) \{[\s\S]*?skipped \+= 1;[\s\S]*?continue;/,
   );
 });
 
@@ -226,4 +227,65 @@ test("event delivery has database, server, and provider diagnostics", async () =
   assert.match(dispatch, /\[notifications\/dispatch\] Run started/);
   assert.match(delivery, /\[notifications\/delivery\] Sending claimed notification/);
   assert.match(oneSignal, /\[notifications\/onesignal\] Message accepted/);
+});
+
+test("OneSignal aborts a stalled request after 10 seconds", async () => {
+  const sender = await source("src/lib/notifications/onesignal.ts");
+  const { outputText } = ts.transpileModule(sender, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+    },
+  });
+
+  const exports = {};
+  const controller = new AbortController();
+  let timeoutMs;
+  let requestSignal;
+
+  runInNewContext(outputText, {
+    exports,
+    process: { env: {
+      ONESIGNAL_APP_ID: "test-app",
+      ONESIGNAL_REST_API_KEY: "test-key",
+      NEXT_PUBLIC_SITE_URL: "https://example.invalid",
+    } },
+    console: { info() {} },
+    AbortSignal: {
+      timeout(ms) {
+        timeoutMs = ms;
+        return controller.signal;
+      },
+    },
+    fetch: async (_url, options) => {
+      requestSignal = options.signal;
+      if (!requestSignal) throw new Error("Missing timeout signal");
+
+      return new Promise((resolve, reject) => {
+        requestSignal.addEventListener("abort", () => {
+          reject(requestSignal.reason);
+        }, { once: true });
+
+        controller.abort(new Error("Synthetic timeout"));
+      });
+    },
+  });
+
+  await assert.rejects(
+    exports.sendOneSignalToExternalUserId({
+      externalUserId: "synthetic-recipient",
+      idempotencyKey: "synthetic-claim",
+      payload: {
+        type: "community_reply",
+        heading: "Test",
+        content: "Test notification",
+        link: "/community",
+      },
+    }),
+    /Synthetic timeout/
+  );
+
+  assert.equal(timeoutMs, 10000);
+  assert.equal(requestSignal, controller.signal);
+  assert.equal(requestSignal.aborted, true);
 });

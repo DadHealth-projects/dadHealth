@@ -17,6 +17,7 @@ export async function sendOneSignalToExternalUserId(args: {
 
   const response = await fetch("https://api.onesignal.com/notifications", {
     method: "POST",
+    signal: AbortSignal.timeout(10_000),
     headers: {
       "Content-Type": "application/json",
       Authorization: `Key ${apiKey}`,
