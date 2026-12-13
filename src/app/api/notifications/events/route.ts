@@ -1,3 +1,4 @@
+import { processNotificationBatches } from "@/lib/notifications/batches";
 import { NextResponse } from "next/server";
 
 import { sendRateLimitedNotification } from "@/lib/notifications/delivery";
@@ -117,7 +118,7 @@ async function communityReply(body: Extract<EventBody, { type: "community_reply"
   });
   let sent = 0;
   let skipped = 0;
-  for (const userId of recipients) {
+  await processNotificationBatches([...recipients], async (userId) => {
     const result = await sendIfAllowed({
       admin,
       userId,
@@ -140,7 +141,7 @@ async function communityReply(body: Extract<EventBody, { type: "community_reply"
     });
     if (result === "sent") sent++;
     else skipped++;
-  }
+  });
   return { sent, skipped };
 }
 

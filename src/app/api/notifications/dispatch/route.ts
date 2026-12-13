@@ -1,3 +1,4 @@
+import { processNotificationBatches } from "@/lib/notifications/batches";
 import { safeError } from '@/lib/safeError';
 import { persistInbox, readNotificationRows } from '@/lib/notifications/inbox';
 import { POST as handleSourceEvent } from '../events/route';
@@ -180,15 +181,15 @@ export async function GET(request: Request) {
     let errors = presentDadResult.errors;
 
     // Cache weekly challenge once per run (only used Mondays 8am local)
-    let cachedChallenge: { id: string; title: string; description?: string | null } | null | undefined;
+    let cachedChallenge: Promise<{ id: string; title: string; description?: string | null } | null> | undefined;
 
-    for (const userId of userIds) {
+    await processNotificationBatches(userIds, async (userId) => {
       const context=await admin.rpc('item03_inbox_context',{p_user_id:userId});
-      if(context.error){errors++;continue;}
-      if(context.data?.allowed!==true) continue;
+      if(context.error){errors++;return;}
+      if(context.data?.allowed!==true) return;
       const timeZone=context.data.timezone;
       const observedAt=new Date(context.data.observedAt);
-      if(!Number.isFinite(observedAt.getTime())){errors++;continue;}
+      if(!Number.isFinite(observedAt.getTime())){errors++;return;}
       const {localHHMM}=getLocalParts(observedAt,timeZone);
       const localDate=context.data.date as string;
       const localDow=new Date(localDate+'T00:00:00Z').getUTCDay();
@@ -251,6 +252,7 @@ export async function GET(request: Request) {
 
         if (type === "weekly_challenge") {
           if (cachedChallenge === undefined) {
+            cachedChallenge = (async () => {
             const cRes = await admin
               .from("weekly_challenges")
               .select("id, title, description")
@@ -258,9 +260,10 @@ export async function GET(request: Request) {
               .order("created_at", { ascending: false })
               .limit(1)
               .maybeSingle();
-            cachedChallenge = (cRes.data as { id:string; title: string; description?: string | null } | null) ?? null;
+            return (cRes.data as { id:string; title: string; description?: string | null } | null) ?? null;
+            })();
           }
-          weeklyChallenge = cachedChallenge ?? null;
+          weeklyChallenge = await cachedChallenge;
           if (!weeklyChallenge) {
             skipped += 1;
             continue;
@@ -300,7 +303,7 @@ export async function GET(request: Request) {
         }
         }
       }
-    }
+    });
 
     console.info("[notifications/dispatch] Run completed", {
       sent,
