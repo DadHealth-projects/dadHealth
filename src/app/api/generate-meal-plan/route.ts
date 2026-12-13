@@ -499,7 +499,35 @@ export async function POST(req: Request) {
       )
     }
 
-    const { calorieTarget, preferences, dietaryPreference: rawDietaryPreference, mealsPerDay, adults } = await req.json()
+    const body = await req.json().catch(() => null)
+
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json(
+        { error: 'Please provide valid meal plan preferences.', code: 'invalid_input', requestId },
+        { status: 400 },
+      )
+    }
+
+    const { calorieTarget, preferences = '', dietaryPreference: rawDietaryPreference, mealsPerDay, adults } = body
+
+    const invalidInput =
+      !Number.isInteger(calorieTarget) || calorieTarget < 1200 || calorieTarget > 4500
+        ? 'Calories must be between 1200 and 4500.'
+        : !Number.isInteger(mealsPerDay) || mealsPerDay < 2 || mealsPerDay > 5
+          ? 'Choose between 2 and 5 meals per day.'
+          : !Number.isInteger(adults) || adults < 1 || adults > 6
+            ? 'Choose between 1 and 6 adults.'
+            : typeof preferences !== 'string' || preferences.length > 300
+              ? 'Meal preferences must be 300 characters or fewer.'
+              : null
+
+    if (invalidInput) {
+      return NextResponse.json(
+        { error: invalidInput, code: 'invalid_input', requestId },
+        { status: 400 },
+      )
+    }
+
     const dietaryPreference = normalizeDietaryPreference(rawDietaryPreference)
 
     const quota = await nativeSupabase.rpc("consume_ai_generation_rate_limit", {

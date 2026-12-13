@@ -32,13 +32,14 @@ const plan = Array.from({ length: 5 }, (_, index) => ({
 }));
 
 function setup(options = {}) {
-  const calls = { provider: 0, inserts: [], errors: [] };
+  const calls = { provider: 0, quota: 0, inserts: [], errors: [] };
 
 
   let quotaCount = 0;
 
   const admin = {
     async rpc(name, args) {
+      calls.quota++;
       assert.equal(name, 'consume_ai_generation_rate_limit');
       assert.equal(args.p_user_id, userId);
       assert.equal(args.p_generation_type, 'meal_plan');
@@ -102,6 +103,7 @@ function setup(options = {}) {
   };
 
   class MockAnthropic {
+    constructor() { calls.providerCreated = true; }
     messages = {
       async create() {
         calls.provider += 1;
@@ -192,6 +194,7 @@ function setup(options = {}) {
         preferences: '',
         mealsPerDay: 4,
         adults: 1,
+        ...options.body,
       }),
     }
   );
@@ -295,5 +298,60 @@ for (const key of [
     assert.ok(JSON.stringify(calls.errors).includes(key));
     assert.equal(calls.provider, 0);
     assert.equal(calls.inserts.length, 0);
+  });
+}
+
+
+for (const [name, body] of [
+  ['oversized preferences', { preferences: 'x'.repeat(20000) }],
+  ['301-character preferences', { preferences: 'x'.repeat(301) }],
+  ['invalid preference type', { preferences: 123 }],
+  ['calories below minimum', { calorieTarget: 1199 }],
+  ['calories above maximum', { calorieTarget: 4501 }],
+  ['invalid calorie type', { calorieTarget: '2200' }],
+  ['meals below minimum', { mealsPerDay: 1 }],
+  ['meals above maximum', { mealsPerDay: 6 }],
+  ['fractional meals', { mealsPerDay: 2.5 }],
+  ['adults below minimum', { adults: 0 }],
+  ['adults above maximum', { adults: 7 }],
+  ['fractional adults', { adults: 1.5 }],
+]) {
+  test('BUG-06: rejects ' + name + ' before generation', async () => {
+    const { calls, execute } = setup({ body });
+    const response = await execute();
+
+    assert.equal(response.status, 400);
+    assert.equal(calls.quota, 0);
+    assert.equal(calls.providerCreated, undefined);
+    assert.equal(calls.provider, 0);
+    assert.equal(calls.inserts.length, 0);
+  });
+}
+
+for (const [name, body] of [
+  ['minimum values', {
+    calorieTarget: 1200,
+    mealsPerDay: 2,
+    adults: 1,
+    preferences: '',
+  }],
+  ['maximum values', {
+    calorieTarget: 4500,
+    mealsPerDay: 5,
+    adults: 6,
+    preferences: 'x'.repeat(300),
+  }],
+  ['normal preferences', {
+    preferences: 'High protein, no fish',
+  }],
+]) {
+  test('BUG-06: accepts ' + name, async () => {
+    const { calls, execute } = setup({ body });
+    const response = await execute();
+
+    assert.equal(response.status, 200);
+    assert.equal(calls.quota, 1);
+    assert.equal(calls.provider, 1);
+    assert.equal(calls.inserts.length, 1);
   });
 }
