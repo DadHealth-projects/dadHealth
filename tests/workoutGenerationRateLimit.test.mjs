@@ -102,6 +102,10 @@ function setup(options = {}) {
   };
 
   class MockAnthropic {
+    constructor(config) {
+      calls.providerConfig = config;
+    }
+
     messages = {
       async create() {
         calls.provider += 1;
@@ -202,6 +206,7 @@ function setup(options = {}) {
 
   return {
     calls,
+    maxDuration: module.exports.maxDuration,
     execute: () => module.exports.POST(request()),
   };
 }
@@ -257,4 +262,31 @@ test('Concurrent workout requests respect the mocked allowance', async () => {
   assert.equal(responses.filter(r => r.status === 429).length, 1);
   assert.equal(calls.provider, 10);
   assert.equal(calls.inserts.length, 10);
+});
+
+
+test('BUG-04: workout provider uses bounded timeout and no retries', async () => {
+  const { calls, execute, maxDuration } = setup();
+  const response = await execute();
+
+  assert.equal(response.status, 200);
+  assert.equal(calls.providerConfig.timeout, 40000);
+  assert.equal(calls.providerConfig.maxRetries, 0);
+  assert.equal(maxDuration, 60);
+  assert.equal(calls.provider, 1);
+  assert.equal(calls.inserts.length, 1);
+});
+
+test('BUG-04: provider timeout returns an error without saving a workout', async () => {
+  const { calls, execute } = setup({
+    providerError: new Error('Synthetic provider timeout')
+  });
+
+  const response = await execute();
+  const body = await response.json();
+
+  assert.equal(response.status, 500);
+  assert.equal(body.code, 'generation_failed');
+  assert.equal(calls.provider, 1);
+  assert.equal(calls.inserts.length, 0);
 });

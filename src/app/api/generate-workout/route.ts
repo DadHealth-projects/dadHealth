@@ -63,6 +63,8 @@ function toTitle(focus: WorkoutFocus, durationMins: number, equipment: WorkoutEq
   return `${focusLabel[focus]} · ${durationMins} min · ${equipmentLabel[equipment]}`;
 }
 
+export const maxDuration = 60;
+
 export async function POST(req: Request) {
   const requestedId = req.headers.get("x-request-id")?.trim();
   const requestId = requestedId && /^[A-Za-z0-9._:-]{8,128}$/.test(requestedId)
@@ -175,7 +177,11 @@ export async function POST(req: Request) {
       );
     }
 
-    const anthropic = new Anthropic({ apiKey: anthropicKey });
+    const anthropic = new Anthropic({
+      apiKey: anthropicKey,
+      timeout: 40000,
+      maxRetries: 0,
+    });
     const prompt = `Generate a ${durationMins}-minute workout for a UK dad.
 Equipment: ${equipment}
 Focus area: ${focus}
