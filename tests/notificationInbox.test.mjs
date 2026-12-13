@@ -7,7 +7,7 @@ import ts from 'typescript';
 function load(path,mocks={},env={}){
  const exports={};vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../'+path,import.meta.url),'utf8'),
  {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
- {exports,Date,Intl,URL,Request,process:{env},console:{info(){},error(){}},require:n=>{assert.ok(n in mocks,n);return mocks[n];}});return exports;
+ {exports,Date,Intl,URL,Request,process:{env},console:{info(){},error(){}},require:n=>{if(n==='@/lib/notifications/batches')return load('src/lib/notifications/batches.ts');assert.ok(n in mocks,n);return mocks[n];}});return exports;
 }
 const inbox=load('src/lib/notifications/inbox.ts');
 test('cursor reader retrieves every row beyond API caps and continues after short pages',async()=>{
