@@ -111,3 +111,145 @@ test('the end time is read per account, owner-scoped, just before sending',()=>{
   assert.match(src,/from\('notification_trial_episodes'\)\.select\('id,ends_at'\)\.eq\('user_id', userId\)\.in\('id', ids\)/);
   assert.match(src,/for \(const episode of trials\) \{\s*if \(!trialReminderDue\(endsAt\?\.get\(episode\)\)\) continue;/);
 });
+
+test('notification batches process ten recipients in groups of five', async () => {
+  const api = load('src/lib/notifications/batches.ts');
+  const recipients = Array.from({ length: 10 }, (_, i) => `owner-${i}`);
+  const started = [];
+  const completed = [];
+  let active = 0;
+  let peak = 0;
+
+  await api.processNotificationBatches(recipients, async owner => {
+    started.push(owner);
+    active++;
+    peak = Math.max(peak, active);
+
+    if (Number(owner.split('-')[1]) >= 5) {
+      assert.equal(completed.length >= 5, true);
+    }
+
+    await new Promise(resolve => setTimeout(resolve, 5));
+
+    completed.push(owner);
+    active--;
+  });
+
+  assert.equal(peak, 5);
+  assert.equal(started.length, 10);
+  assert.equal(completed.length, 10);
+  assert.equal(new Set(completed).size, 10);
+  assert.deepEqual(completed.slice().sort(), recipients.slice().sort());
+});
+
+test('notification batch waits for remaining deliveries before propagating failure', async () => {
+  const api = load('src/lib/notifications/batches.ts');
+  const completed = [];
+
+  await assert.rejects(
+    api.processNotificationBatches([0,1,2,3,4,5], async recipient => {
+      if (recipient === 0) throw new Error('Synthetic delivery failure');
+      await new Promise(resolve => setTimeout(resolve, 5));
+      completed.push(recipient);
+    }),
+    /Synthetic delivery failure/
+  );
+
+  assert.deepEqual(completed.sort(), [1,2,3,4]);
+});
+
+test('ten batched recipients receive individual delivery completions', async () => {
+  const batches = load('src/lib/notifications/batches.ts');
+  const completed = [];
+  const providerCalls = [];
+
+  const api = load('src/lib/notifications/delivery.ts', {
+    './inbox': {
+      persistInbox: async (_a, _u, _k, p) => ({type:p.type}),
+      savedInboxPayload: e => ({type:e.type,data:{}}),
+    },
+    '@/lib/notifications/onesignal': {
+      sendOneSignalToExternalUserId: async args => {
+        providerCalls.push(args.idempotencyKey);
+        return {id:'provider-id'};
+      },
+    },
+  }, {ITEM03_EXACT_PUSH_ENABLED:'true'});
+
+  const recipients = Array.from({length:10}, (_,i)=>`owner-${i}`);
+
+  await batches.processNotificationBatches(recipients, async owner => {
+    const claim = `claim-${owner}`;
+    const admin = {
+      rpc: async name => {
+        if (name === 'claim_item03_notification') return {data:claim};
+        assert.equal(name, 'complete_notification_delivery');
+        completed.push(claim);
+        return {data:true};
+      },
+    };
+
+    assert.equal(await api.sendRateLimitedNotification({
+      admin,
+      userId:owner,
+      type:'morning_checkin',
+      timezone:'UTC',
+      eventKey:'daily:2026-12-12',
+      payload:{type:'morning_checkin'},
+    }), 'sent');
+  });
+
+  assert.equal(providerCalls.length,10);
+  assert.equal(completed.length,10);
+  assert.equal(new Set(completed).size,10);
+  assert.deepEqual(completed.sort(),providerCalls.sort());
+});
+
+test('timed-out delivery retries the original claim without duplicate completion', async () => {
+  const providerCalls = [];
+  let completed = 0;
+
+  const api = load('src/lib/notifications/delivery.ts', {
+    './inbox': {
+      persistInbox: async (_a,_u,_k,p)=>({type:p.type}),
+      savedInboxPayload:e=>({type:e.type,data:{}}),
+    },
+    '@/lib/notifications/onesignal': {
+      sendOneSignalToExternalUserId: async args => {
+        providerCalls.push(args.idempotencyKey);
+        if (providerCalls.length === 1) throw new Error('Synthetic timeout');
+        return {id:'provider-id'};
+      },
+    },
+  }, {ITEM03_EXACT_PUSH_ENABLED:'true'});
+
+  const admin = {
+    rpc: async name => {
+      if (name === 'claim_item03_notification') {
+        return {data:completed ? null : 'original-claim'};
+      }
+      assert.equal(name,'complete_notification_delivery');
+      completed++;
+      return {data:true};
+    },
+  };
+
+  const run = () => api.sendRateLimitedNotification({
+    admin,
+    userId:'synthetic-owner',
+    type:'morning_checkin',
+    timezone:'UTC',
+    eventKey:'daily:2026-12-12',
+    payload:{type:'morning_checkin'},
+  });
+
+  await assert.rejects(run(), /Synthetic timeout/);
+  assert.equal(completed,0);
+
+  assert.equal(await run(),'sent');
+  assert.equal(completed,1);
+
+  assert.equal(await run(),'limited');
+  assert.equal(completed,1);
+  assert.deepEqual(providerCalls,['original-claim','original-claim']);
+});
