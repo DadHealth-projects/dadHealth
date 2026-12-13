@@ -1,3 +1,4 @@
+import { safeError } from "@/lib/safeError";
 import { NextRequest, NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/utils/supabase/server";
 import { createAdminSupabaseClient } from "@/utils/supabase/admin";
@@ -86,8 +87,8 @@ export async function POST(req: NextRequest) {
       html: inviteEmailHtml(inviteUrl, appInviteUrl),
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unable to send invite email";
-    return NextResponse.json({ error: message }, { status: 502 });
+    console.error("[co-parenting invite] Email delivery failed", safeError(error));
+    return NextResponse.json({ error: "We could not send that invite." }, { status: 502 });
   }
 
   return NextResponse.json({ ok: true });
