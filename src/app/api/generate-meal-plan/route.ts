@@ -464,7 +464,7 @@ export async function POST(req: Request) {
 
       console.error('[generate-meal-plan] Missing env vars:', missing)
       return NextResponse.json(
-        { error: `Server is missing required configuration: ${missing.join(', ')}` },
+        { error: 'Meal plans are temporarily unavailable.' },
         { status: 503 },
       )
     }

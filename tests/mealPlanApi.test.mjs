@@ -32,7 +32,7 @@ const plan = Array.from({ length: 5 }, (_, index) => ({
 }));
 
 function setup(options = {}) {
-  const calls = { provider: 0, inserts: [] };
+  const calls = { provider: 0, inserts: [], errors: [] };
 
 
   let quotaCount = 0;
@@ -164,9 +164,10 @@ function setup(options = {}) {
         ANTHROPIC_API_KEY: 'synthetic-key',
         NEXT_PUBLIC_SUPABASE_URL: 'https://fixture.invalid',
         SUPABASE_SERVICE_ROLE_KEY: 'synthetic-role-key',
+        ...options.env,
       },
     },
-    console: { error() {}, log() {}, warn() {} },
+    console: { error(...args) { calls.errors.push(args); }, log() {}, warn() {} },
     require(name) {
       assert.ok(
         Object.hasOwn(dependencies, name),
@@ -270,3 +271,29 @@ test('failed database write never reports successful generation', async () => {
   assert.equal(body.plan, undefined);
   assert.equal(calls.inserts.length, 1);
 });
+
+
+for (const key of [
+  'ANTHROPIC_API_KEY',
+  'NEXT_PUBLIC_SUPABASE_URL',
+  'SUPABASE_SERVICE_ROLE_KEY',
+]) {
+  test('missing ' + key + ' returns a generic 503', async () => {
+    const { calls, execute } = setup({
+      env: { [key]: undefined },
+    });
+
+    const response = await execute();
+    const body = await response.json();
+
+    assert.equal(response.status, 503);
+    assert.deepEqual(body, {
+      error: 'Meal plans are temporarily unavailable.',
+    });
+    assert.doesNotMatch(JSON.stringify(body),
+      /ANTHROPIC_API_KEY|NEXT_PUBLIC_SUPABASE_URL|SUPABASE_SERVICE_ROLE_KEY/);
+    assert.ok(JSON.stringify(calls.errors).includes(key));
+    assert.equal(calls.provider, 0);
+    assert.equal(calls.inserts.length, 0);
+  });
+}
