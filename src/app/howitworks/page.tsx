@@ -10,9 +10,9 @@ import HomepageFooter from "@/components/homepage/HomepageFooter";
 import { createMarketingMetadata } from "@/lib/marketingMetadata";
 
 export const metadata = createMarketingMetadata({
-  title: "How It Works",
+  title: "How the Dad Health Score Works",
   description:
-    "See how the Dad Health Score brings Mind, Body and Bond together and gives you one thing to do today.",
+    "Discover how the Dad Health Score brings mental wellbeing, fitness and family bonding together to help dads build healthier daily habits.",
   path: "/howitworks",
 });
 

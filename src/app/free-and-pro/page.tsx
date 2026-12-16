@@ -9,7 +9,7 @@ import HomepageFooter from "@/components/homepage/HomepageFooter";
 import { createMarketingMetadata } from "@/lib/marketingMetadata";
 
 export const metadata = createMarketingMetadata({
-  title: "Free & Pro",
+  title: "Free & Pro Plans for Dads",
   description:
     "Dad Health is free forever, with Pro available for deeper insights and personalised Body features.",
   path: "/free-and-pro",
