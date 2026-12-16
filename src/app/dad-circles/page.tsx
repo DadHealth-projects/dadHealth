@@ -9,8 +9,8 @@ import CommunityDownload from "@/components/communitypage/CommunityDownload";
 import { createMarketingMetadata } from "@/lib/marketingMetadata";
 
 export const metadata = createMarketingMetadata({
-  title: "Dad Circles",
-  description: "Find dads going through the same chapter as you in Dad Health Community.",
+  title: "Dad Circles - Support & Community for Fathers",
+  description: "Connect with other fathers, share experiences and find dads going through the same stage of fatherhood in the Dad Health community.",
   path: "/dad-circles",
 });
 

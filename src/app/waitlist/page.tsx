@@ -5,8 +5,8 @@ import HomepageWaitlist from "@/components/homepage/HomepageWaitlist";
 import { createMarketingMetadata } from "@/lib/marketingMetadata";
 
 export const metadata = createMarketingMetadata({
-  title: "Join the Waitlist",
-  description: "Join the Dad Health waitlist.",
+  title: "Join the App Waitlist",
+  description: "Join the Dad Health app waitlist for updates on a wellbeing, fitness and parenting app built for dads, by dads.",
   path: "/waitlist",
 });
 
