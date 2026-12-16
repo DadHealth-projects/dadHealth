@@ -10,7 +10,7 @@ import HomepageHeader from "@/components/homepage/HomepageHeader";
 import { createMarketingMetadata } from "@/lib/marketingMetadata";
 
 export const metadata = createMarketingMetadata({
-  title: "About",
+  title: "About Us - Built for Dads, by Dads",
   description: "Dad Health is a mental health, fitness and parenting app built for dads, by dads.",
   path: "/about",
 });

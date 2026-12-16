@@ -14,9 +14,9 @@ import { getLiveHappenings } from "@/lib/happenings";
 import { createMarketingMetadata } from "@/lib/marketingMetadata";
 
 export const metadata = createMarketingMetadata({
-  title: "Dad Health | How are you doing, Dad?",
+  title: "Dad Health - Fitness, Mental Wellbeing & Parenting for Dads",
   description:
-    "One score for your Mind, Body and Bond. One thing to do today. Dad Health is built for dads.",
+    "Build healthier habits with Dad Health, the wellbeing, fitness and parenting app for dads. Track your Mind, Body and Bond and take one step each day.",
   path: "/",
   absoluteTitle: true,
 });
