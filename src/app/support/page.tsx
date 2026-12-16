@@ -8,8 +8,8 @@ import SupportStillStuck from "@/components/supportpage/SupportStillStuck";
 import { createMarketingMetadata } from "@/lib/marketingMetadata";
 
 export const metadata = createMarketingMetadata({
-  title: "Support",
-  description: "Get help with Dad Health, report a problem or find crisis support.",
+  title: "Help & Support",
+  description: "Find answers to frequently asked questions, get help with the Dad Health app, report a problem or find crisis support.",
   path: "/support",
 });
 

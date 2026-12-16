@@ -4,8 +4,8 @@ export const SITE_URL = new URL("https://www.dadhealth.co.uk");
 
 const SOCIAL_IMAGE = {
   url: "/LOGO.png",
-  width: 1200,
-  height: 630,
+  width: 4036,
+  height: 1003,
   alt: "Dad Health",
 };
 
