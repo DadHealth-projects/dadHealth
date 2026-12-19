@@ -17,7 +17,9 @@ function harness(count = 205) {
   h.env = {ANALYTICS_POSTHOG_API_HOST:'https://eu.posthog.com',POSTHOG_PROJECT_ID:'145008',POSTHOG_API_KEY:'fixture'};
   const exports = {};
   vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/privacy/export-analytics.ts','utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
-    {exports,require:id=>id==='node:crypto'?require(id):id==='./auth'?{PrivacyError}:{checkpoint:async(_a,_o,p)=>h.checkpoints.push(p)},Date,URL,AbortSignal,fetch,
+    {exports,require:id=>id==='node:crypto'?require(id):id==='./auth'?{PrivacyError}:id==='./posthog-export-reader'
+      ? {readPosthogExportPage:async(input)=>h.providerRead(input)}
+      :{checkpoint:async(_a,_o,p)=>h.checkpoints.push(p)},Date,URL,AbortSignal,fetch,
      process:{env:h.env}});
   const admin = {rpc:async(name,args)=>{
     if (name==='begin_account_export_analytics') return {data:structuredClone(state)};
@@ -98,6 +100,7 @@ function harness(count = 205) {
     if(h.changed && state.state.phase==='verify') result=result.slice(1);
     return {results:result,is_cached:false};
   };
+  h.providerRead=readEvents;
   h.run=(blocked=false)=>exports.captureRemoteAnalytics(admin,{id:'fixture',user_id:owner,lease_token:'lease',attempts:1},transport,blocked?undefined:readEvents);
   return h;
 }
@@ -225,4 +228,88 @@ test('identical event UUIDs across projects remain independently stored',async()
  assert.ok(h.stored.has('145008:'+eventId(1)));
  assert.equal(h.state.state.completedLegacy.count,1);
  assert.equal(h.state.state.count,1);
+});
+
+test('old UUID ordering checkpoint rebuilds before provider pagination resumes',async()=>{
+  const h=harness(205);
+  await h.run();
+
+  assert.equal(h.state.state.count,100);
+  delete h.state.state.ordering;
+  h.env.POSTHOG_OWNER_SQL_EXPORTS_VERIFIED='true';
+
+  const cutoff=h.state.state.cutoff;
+  const startedAt=h.state.state.startedAt;
+  const read=h.providerRead;
+  let checked=false;
+
+  h.providerRead=async input=>{
+    if(!checked){
+      assert.equal(input.cursor,undefined);
+      assert.equal(h.state.state.rebuilds,1);
+      assert.equal(h.state.state.ordering,'uuid-text-v1');
+      assert.equal(h.stored.size,0);
+      checked=true;
+    }
+    return read(input);
+  };
+
+  for(let i=0;!await h.run(true);i++)
+    assert.ok(i<30);
+
+  assert.equal(checked,true);
+  assert.equal(h.state.ready,true);
+  assert.equal(h.state.state.cutoff,cutoff);
+  assert.equal(h.state.state.startedAt,startedAt);
+  assert.equal(h.stored.size,410);
+});
+
+test('provider pagination uses consistent UUID text ordering',async()=>{
+  const exports={};
+  const cursor='f0000000-1111-4111-8111-000000000001';
+  const input={
+    aliases:[owner],
+    cutoff:'2026-11-21T00:00:00Z',
+    cursor,
+    limit:101,
+    pass:'events:0'
+  };
+  const env={
+    POSTHOG_OWNER_SQL_EXPORTS_VERIFIED:'true',
+    ANALYTICS_POSTHOG_API_HOST:'https://eu.posthog.com',
+    POSTHOG_PROJECT_ID:'145008',
+    POSTHOG_API_KEY:'fixture'
+  };
+
+  vm.runInNewContext(ts.transpileModule(
+    readFileSync('src/lib/privacy/posthog-export-reader.ts','utf8'),
+    {compilerOptions:{
+      module:ts.ModuleKind.CommonJS,
+      target:ts.ScriptTarget.ES2022
+    }}
+  ).outputText,{
+    exports,
+    require:id=>id==='node:crypto'?require(id):{PrivacyError},
+    process:{env},Date,URL,AbortSignal,fetch
+  });
+
+  const oldKey=require('node:crypto').createHash('sha256')
+    .update(JSON.stringify({project:'162656',input}))
+    .digest('hex');
+
+  let saved;
+  await exports.readPosthogExportPage(
+    input,{key:oldKey,id:person},
+    async run=>{saved=run;},
+    async(url,init)=>{
+      const query=JSON.parse(init.body).hogql_query;
+      assert.ok(query.includes('SELECT toString(uuid) AS id'));
+      assert.ok(query.includes("AND toString(uuid) > '"+cursor+"'"));
+      assert.ok(query.endsWith('ORDER BY toString(uuid) LIMIT 101'));
+      return Response.json({id:person});
+    },
+    '162656'
+  );
+
+  assert.notEqual(saved.key,oldKey);
 });

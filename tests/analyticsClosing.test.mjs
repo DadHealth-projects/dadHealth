@@ -57,7 +57,7 @@ test('supported SQL export resumes provider run/files, keeps Unicode/nulls, sort
   const n=Number(url.at(-1));return new Response(JSON.stringify({id:id(n+3),event:'app_opened',timestamp:input.cutoff,distinct_id:owner,properties:{text:'é 😀\nline',nullable:null}})+'\n');
  };
  const run=()=>reader.readPosthogExportPage(input,state,async next=>{state=structuredClone(next);},transport);
- for(let i=0;i<4;i++)assert.equal(await run(),null);
+ for(let i=0;i<3;i++)assert.equal(await run(),null);
  const result=await run();assert.equal(created,1);assert.equal(result.results.length,2);assert.equal(result.results[0][0],id(4));assert.equal(result.results[0][4].nullable,null);
  assert.ok(calls.every(([url])=>!url.includes('/query/')));
 });
