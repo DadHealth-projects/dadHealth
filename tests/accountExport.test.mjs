@@ -4,7 +4,7 @@ import { readFile, copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 const require = createRequire(import.meta.url);
-function load(path,deps={},extras={}){const exports={};vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../'+path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports,Buffer,Date,URL,AbortSignal,Request,Response,ReadableStream,TextEncoder,process:{env:{PRIVACY_PUBLIC_ORIGIN:'https://fixture.invalid'},cwd:()=>process.cwd()},require:id=>{assert.ok(id in deps,id);return deps[id];},...extras});return exports;}
+function load(path,deps={},extras={}){const exports={};vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../'+path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports,Buffer,Date,URL,URLSearchParams,AbortSignal,Request,Response,ReadableStream,TextEncoder,process:{env:{PRIVACY_PUBLIC_ORIGIN:'https://fixture.invalid'},cwd:()=>process.cwd()},require:id=>{assert.ok(id in deps,id);return deps[id];},...extras});return exports;}
 const pdf = load('src/lib/privacy/export-pdf.ts',Object.fromEntries(
  ['pdfkit','stream-json','node:stream','node:stream/promises','node:fs','node:fs/promises','node:path','node:os','node:timers/promises']
  .map(id=>[id,['pdfkit','stream-json'].includes(id)?{default:require(id)}:require(id)])));
@@ -28,13 +28,13 @@ test('encoded message budget switches large data to private link',()=>{assert.eq
 test('failed or missing captured section container is never sent as empty export',async()=>{const {h,api,admin,op}=harness();h.payload={formatVersion:1,generatedAt:'2026-11-18T10:00:00Z'};await assert.rejects(api.processExport(admin,op));assert.equal(h.sent.length,0);});
 test('email authorization denial sends nothing',async()=>{const {h,api,admin,op}=harness();h.authorize=null;await api.processExport(admin,op);assert.equal(h.sent.length,0);});
 test('export uses rechecked address and stable provider idempotency key',async()=>{const {h,api,admin,op}=harness();await api.processExport(admin,op);assert.equal(h.sent[0].to,'verified@example.invalid');assert.equal(h.sent[0].idempotencyKey,'privacy-export/fixture-id');assert.deepEqual(h.calls,['capture_account_export','read_account_export_chunk','checkpoint','authorize_account_export_send','record_privacy_email_result']);});
-test('large email contains authenticated URL and exact expiry',async()=>{const {h,api,admin,op}=harness();h.payload.sections.large='x'.repeat(5_000_000);await api.processExport(admin,op);assert.equal(h.sent[0].attachments,undefined);assert.match(h.sent[0].html,/privacy-request\/confirm\?download=fixture-id/);assert.match(h.sent[0].html,/2026-11-19T10:00:00.000Z/);});
+test('large email contains authenticated URL and exact expiry',async()=>{const {h,api,admin,op}=harness();h.payload.sections.large='x'.repeat(5_000_000);await api.processExport(admin,op);assert.equal(h.sent[0].attachments,undefined);assert.match(h.sent[0].html,/api\/account\/exports\/fixture-id\/download\?format=pdf/);assert.match(h.sent[0].html,/api\/account\/exports\/fixture-id\/download\?format=json/);assert.ok(!h.sent[0].html.includes('/privacy-request/confirm'));assert.match(h.sent[0].html,/2026-11-19T10:00:00.000Z/);});
 test('uncertain send beyond provider idempotency window never resends',async()=>{const {h,api,admin,op}=harness();op.handoff_at='2000-01-01T00:00:00Z';await assert.rejects(api.processExport(admin,op),e=>e.code==='delivery_reconciliation_required');assert.equal(h.sent.length,0);});
 test('failed persistence after send is not claimed successful',async()=>{const {h,api,admin,op}=harness();h.record=false;await assert.rejects(api.processExport(admin,op),e=>e.code==='delivery_record_failed');});
 
 test('fresh export emails real PDF and unchanged JSON; retries retain exact bytes and saved presentation',async()=>{
  const {h,api,admin,op}=harness();await api.processExport(admin,op);
- const first=h.sent[0];assert.equal(h.presentation.version,2);
+ const first=h.sent[0];assert.equal(h.presentation.version,3);
  assert.deepEqual(Array.from(first.attachments,a=>a.filename),['dad-health-my-data.pdf','dad-health-data.json']);
  assert.equal(Buffer.from(first.attachments[0].content,'base64').subarray(0,5).toString(),'%PDF-');
  assert.deepEqual(JSON.parse(Buffer.from(first.attachments[1].content,'base64').toString()),h.payload);
@@ -42,6 +42,16 @@ test('fresh export emails real PDF and unchanged JSON; retries retain exact byte
  op.handoff_at=new Date().toISOString();await api.processExport(admin,op);
  assert.equal(JSON.stringify(h.sent[1]),JSON.stringify({...first,signal:h.sent[1].signal}));
  assert.equal(h.calls.filter(c=>c==='checkpoint').length,1);
+});
+test('version 2 saved attachments continue to use pinned old rendering and exact email bytes',async()=>{
+ const {h,api,admin,op}=harness();const prior=await pdf.renderExportPdf((async function*(){yield JSON.stringify(h.payload);})(),h.payload.generatedAt,undefined,undefined,2);
+ let attachments;
+ try {attachments=[{filename:'dad-health-my-data.pdf',content:(await readFile(prior.path)).toString('base64')},catalogue.exportAttachment(h.payload)];}
+ finally{await prior.dispose();}
+ op.handoff_at=new Date().toISOString();
+ op.checkpoint.exportPresentation={version:2,mode:'attachments',html:'original v2 email body',hashes:attachments.map(a=>require('node:crypto').createHash('sha256').update(a.content).digest('hex'))};
+ await api.processExport(admin,op);
+ assert.equal(h.sent[0].html,'original v2 email body');assert.deepEqual(Array.from(h.sent[0].attachments,a=>a.content),attachments.map(a=>a.content));
 });
 test('legacy handed-off operation keeps its original JSON-only body and attachment',async()=>{
  const {h,api,admin,op}=harness();op.handoff_at=new Date().toISOString();await api.processExport(admin,op);
@@ -53,12 +63,19 @@ test('combined MIME budget counts both base64 parts and envelope, not individual
  const a={filename:'dad-health-my-data.pdf',content:'x'.repeat(2_500_000)};
  assert.equal(catalogue.exportAttachmentsFit([a]),true);assert.equal(catalogue.exportAttachmentsFit([a,a]),false);
 });
-test('oversized real PDF companion sends only the secure pair-download link',async()=>{
+test('high-glyph real PDF uses the combined encoded size to choose attachments or links',async()=>{
  const {h,api,admin,op}=harness();
  h.payload.sections.journal_entries[0].content=Array.from({length:20992},(_,i)=>String.fromCodePoint(0x4e00+i)).join('');
- await api.processExport(admin,op);
- assert.equal(h.sent[0].attachments,undefined);assert.equal(h.presentation.mode,'link');
- assert.match(h.sent[0].html,/Sign in to download your readable PDF and structured JSON copy/);assert.match(h.sent[0].html,/2026-11-19T10:00:00.000Z/);
+ const rendered=await pdf.renderExportPdf((async function*(){yield JSON.stringify(h.payload);})(),h.payload.generatedAt);
+ let fits;
+ try{const a=catalogue.exportAttachment(h.payload);fits=Boolean(a&&catalogue.exportEncodedSizesFit([
+  {filename:'dad-health-my-data.pdf',base64Length:Math.ceil(rendered.bytes/3)*4},
+  {filename:a.filename,base64Length:a.content.length}
+ ]));}finally{await rendered.dispose();}
+ await api.processExport(admin,op,Date.now()+180_000);
+ assert.equal(h.presentation.mode,fits?'attachments':'link');
+ if(fits){assert.equal(h.sent[0].attachments.length,2);assert.equal(catalogue.exportAttachmentsFit(h.sent[0].attachments),true);}
+ else {assert.equal(h.sent[0].attachments,undefined);assert.match(h.sent[0].html,/Download your PDF or structured JSON copy/);assert.match(h.sent[0].html,/2026-11-19T10:00:00.000Z/);}
 });
 test('persisted link presentation stays identical across origin changes and skips artifact materialization',async()=>{
  const {h,api,admin,op}=harness();h.payload.sections.large='x'.repeat(5_000_000);
@@ -119,7 +136,7 @@ function downloadHarness(){
    isId:v=>v===id,PrivacyError:HttpError,authenticatePrivacy:async()=>{if(!h.authenticated)throw new HttpError('unauthorized',401);return {admin,user:{id:owner}};},
    privacyFailure:e=>new Response(null,{status:e.status??503})},
  });
- return {h,route,id,get:(query='',signal)=>route.GET(new Request('https://fixture.invalid/download'+query,{signal}),{params:Promise.resolve({id})})};
+ return {h,route,id,get:(query='',signal,headers)=>route.GET(new Request('https://fixture.invalid/download'+query,{signal,headers}),{params:Promise.resolve({id})})};
 }
 test('PDF download uses the same owner-gated capture and private headers; JSON stays streaming',async()=>{
  const {h,get}=downloadHarness();const response=await get('?format=pdf');
@@ -140,6 +157,53 @@ test('PDF and JSON reject anonymous, wrong-owner/expired/deleting artifacts and 
  for(const query of ['?format=html','?format=PDF','?format=pdf&format=json','?format=']) {
   const {h,get}=downloadHarness();assert.equal((await get(query)).status,400);assert.equal(h.reads,0);
  }
+});
+test('browser download goes directly to attachment and only failed authentication opens download-only sign-in',async()=>{
+ const {h,get,id}=downloadHarness();const headers={Accept:'text/html,application/xhtml+xml','Sec-Fetch-Mode':'navigate'};
+ const pdfResponse=await get('?format=pdf',undefined,headers);assert.equal(pdfResponse.status,200);assert.match(pdfResponse.headers.get('Content-Disposition'),/^attachment; filename="dad-health-my-data.pdf"$/);
+ await pdfResponse.arrayBuffer();
+ h.authenticated=false;const reads=h.reads;
+ for(const format of ['pdf','json']) {
+  const response=await get('?format='+format,undefined,headers);assert.equal(response.status,303);assert.equal(response.headers.get('location'),'/privacy-request/confirm?download='+id+'&format='+format+'&signin=1');
+  assert.equal(response.headers.get('Cache-Control'),'private, no-store');assert.equal(await response.text(),'');assert.equal(h.reads,reads);
+  assert.equal((await get('?format='+format,undefined,{...headers,Authorization:'Bearer fixture'})).status,401);
+ }
+ h.authenticated=true;h.allowed=false;
+ const denied=await get('?format=pdf',undefined,headers);assert.equal(denied.status,303);assert.equal(denied.headers.get('location'),'/privacy-request/confirm?download='+id+'&format=pdf&unavailable=1');assert.equal(await denied.text(),'');
+});
+test('4000 analytics events stay in exact JSON but never fill the readable PDF',async()=>{
+ const value=payload();
+ value.sections.optionalAnalytics=Array.from({length:4000},(_,i)=>({
+  id:'raw-event-'+i,event:'RAW_TELEMETRY_EVENT',timestamp:'2026-11-18T10:00:00Z',
+  distinct_id:'RAW_PROVIDER_ALIAS',properties:{detail:'RAW_EVENT_PROPERTY_'+i,nullable:null},source:'posthog',projectId:i<3000?'162656':'145008'
+ }));
+ value.sections.posthogProfiles={'145008':[{id:'RAW_PROVIDER_PROFILE'}],'162656':[{properties:{raw:'RAW_LEGACY_PROFILE'}}]};
+ value.sections.analyticsExportCoverage={detail:'RAW_COVERAGE_METADATA'};
+ value.sections.analyticsRecovery=[{detail:'RAW_RECOVERY_METADATA'}];
+ value.sections.analyticsExposure=[{detail:'RAW_EXPOSURE_METADATA'}];
+ value.sections.analyticsSuppressionKeys=[{detail:'RAW_SUPPRESSION_METADATA'}];
+ value.sections.analyticsReturnCohort=[{detail:'RAW_COHORT_METADATA'}];
+ value.sections.optionalAnalyticsConsent=[{granted:true,confirmed_at:'2026-11-18T10:00:00Z'}];
+ value.sections.billingAnalyticsChoice=[{enabled:false}];
+ value.sections.imported_workouts=[{activity_name:'Walking',duration_minutes:30,started_at:'2026-11-18T10:00:00Z'}];
+ value.sections.weight_logs=[{weight_kg:72.5,source:'manual'}];
+ value.sections.sleep_logs=[{hours:7.5,quality:null}];
+ value.sections.journal_entries[0].details={optionalAnalytics:'NESTED_JOURNAL_VALUE_MUST_REMAIN'};
+ const source=JSON.stringify(value),chunks=()=> (async function*(){for(let i=0;i<source.length;i+=127)yield source.slice(i,i+127);})();
+ const compact=await pdf.renderExportPdf(chunks(),value.generatedAt);
+ try {
+   console.log('Readable PDF pages for 4000 raw analytics records:',compact.pages);
+   assert.ok(compact.pages<=4,'raw telemetry must not add pages to the readable PDF');
+   const parsed=await getDocument({data:new Uint8Array(await readFile(compact.path)),useSystemFonts:false}).promise;
+   try {let body='';for(let i=1;i<=parsed.numPages;i++){
+    const page=await parsed.getPage(i);const text=await page.getTextContent();body+=text.items.map(item=>item.str??'').join(' ')+' ';
+   }
+   for(const expected of ['4,000 saved analytics event records','Walking','30','72.5','7.5','Analytics consent','Billing analytics preference','NESTED_JOURNAL_VALUE_MUST_REMAIN','No saved value (null)','fixture'])assert.ok(body.includes(expected),expected);
+   assert.doesNotMatch(body,/RAW_|raw-event-/);
+   }finally{await parsed.destroy();}
+   const full=catalogue.exportAttachment(value);assert.ok(full);
+   assert.deepEqual(JSON.parse(Buffer.from(full.content,'base64').toString()),value);
+ }finally{await compact.dispose();}
 });
 test('PDF stream rechecks revocation before delivering bytes and cancels safely',async()=>{
  const {h,get}=downloadHarness();const response=await get('?format=pdf');h.allowed=false;
@@ -221,12 +285,12 @@ test('large worker export never materializes artifact or base64 payload',async()
 test('export emails use branded inline tables, escaped authenticated links and exact expiry',async()=>{
  const {api}=harness();
  const href='https://fixture.invalid/privacy-request/confirm?download=id&safe="quoted"';
- const html=api.exportEmailHtml(false,href,'2026-11-19T10:00:00Z','https://fixture.invalid');
- for(const expected of ['#0a0a0a','#111','#1f1f1f','#d9d9d9','#b8e64a','YOUR DATA IS READY','BUILT FOR DADS, BY DADS','alt="DH"','DOWNLOAD MY DATA','2026-11-19T10:00:00.000Z','role="presentation"','&amp;safe=&quot;quoted&quot;'])assert.ok(html.includes(expected),expected);
+ const html=api.exportEmailHtml(false,href,'2026-11-19T10:00:00Z','https://fixture.invalid','https://fixture.invalid/api/account/exports/fixture-id/download?format=json');assert.ok(html.includes('Download JSON'));
+ for(const expected of ['#0a0a0a','#111','#1f1f1f','#d9d9d9','#b8e64a','YOUR DATA IS READY','BUILT FOR DADS, BY DADS','alt="DH"','DOWNLOAD PDF','2026-11-19T10:00:00.000Z','role="presentation"','&amp;safe=&quot;quoted&quot;'])assert.ok(html.includes(expected),expected);
  assert.ok(!html.includes('{{'));assert.ok(!html.includes('Confirm your email'));
  const attached=api.exportEmailHtml(true,href,'2026-11-19T10:00:00Z','https://fixture.invalid');
  assert.match(attached,/Your Dad Health data is attached/);assert.match(attached,/Open the PDF/);
- assert.ok(!attached.includes('DOWNLOAD MY DATA'));assert.ok(Buffer.byteLength(html)<64000);
+ assert.ok(!attached.includes('DOWNLOAD PDF'));assert.ok(Buffer.byteLength(html)<64000);
  if(process.env.PDF_VISUAL_OUTPUT) {
   await mkdir(process.env.PDF_VISUAL_OUTPUT,{recursive:true});
   await writeFile(process.env.PDF_VISUAL_OUTPUT+'/email-link.html',html);

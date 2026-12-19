@@ -9,6 +9,7 @@ export default function RouteAnalyticsConsent() {
   if (
     !pathname ||
     pathname === "/auth" ||
+    pathname === "/privacy-request/confirm" ||
     pathname.startsWith("/auth/")
   ) {
     return null;

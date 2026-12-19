@@ -101,7 +101,7 @@ function harness(count = 205) {
     return {results:result,is_cached:false};
   };
   h.providerRead=readEvents;
-  h.run=(blocked=false)=>exports.captureRemoteAnalytics(admin,{id:'fixture',user_id:owner,lease_token:'lease',attempts:1},transport,blocked?undefined:readEvents);
+  h.run=(blocked=false)=>exports.captureRemoteAnalytics(admin,{id:'fixture',user_id:owner,lease_token:'lease',attempts:1},transport,blocked?undefined:readEvents,{maxSteps:2,pageLimit:101});
   return h;
 }
 test('all remote pages and legacy aliases survive restart with original nulls and values',async()=>{
@@ -190,7 +190,7 @@ test('file reader targets primary project and never reuses a legacy run key',asy
  vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/privacy/posthog-export-reader.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
  {exports,require:id=>id==='node:crypto'?require(id):{PrivacyError},process:{env},Date,URL,AbortSignal,fetch});
  const oldKey=require('node:crypto').createHash('sha256').update(JSON.stringify(input)).digest('hex');let saved;const requests=[];
- await exports.readPosthogExportPage(input,{key:oldKey,id:person},async r=>{saved=r;},async(url,init)=>{requests.push({url,init});return Response.json({id:person});});
+ await exports.readPosthogExportPage(input,{key:oldKey,id:person},async r=>{saved=r;},async(url,init)=>{requests.push({url,init});return init.method==='POST'?Response.json({id:person}):Response.json({status:'Running'});});
  assert.equal(requests[0].url,'https://eu.posthog.com/api/projects/145008/file_download_batch_exports/');
  assert.equal(requests[0].init.method,'POST');assert.notEqual(saved.key,oldKey);
  env.POSTHOG_PROJECT_ID='162656';await assert.rejects(exports.readPosthogExportPage(input,undefined,async()=>{},async()=>{throw Error('must not send');}),e=>e.code==='analytics_export_configuration_required');
@@ -302,6 +302,7 @@ test('provider pagination uses consistent UUID text ordering',async()=>{
     input,{key:oldKey,id:person},
     async run=>{saved=run;},
     async(url,init)=>{
+      if(init.method==='GET')return Response.json({status:'Running'});
       const query=JSON.parse(init.body).hogql_query;
       assert.ok(query.includes('SELECT toString(uuid) AS id'));
       assert.ok(query.includes("AND toString(uuid) > '"+cursor+"'"));

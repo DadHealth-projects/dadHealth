@@ -6,14 +6,20 @@ export function GET(request: Request, context: { params: Promise<{ id: string }>
   return tracePrivacy(request, () => readRequest(request, context));
 }
 async function readRequest(request: Request, context: { params: Promise<{ id: string }> }) {
+  let navigation: { id: string; format: string } | undefined;
   try {
     privacyStage(request, 'download');
-    const { admin, user } = await authenticatePrivacy(request);
     const { id } = await context.params;
     if (!isId(id)) throw new PrivacyError('download_unavailable', 404);
     const formats = new URL(request.url).searchParams.getAll('format');
     const format = formats[0] ?? 'json';
     if (formats.length > 1 || !['json', 'pdf'].includes(format)) throw new PrivacyError('invalid_request', 400);
+    if (!request.headers.has('authorization') &&
+        request.headers.get('accept')?.includes('text/html') &&
+        (!request.headers.has('sec-fetch-mode') || request.headers.get('sec-fetch-mode') === 'navigate')) {
+      navigation = { id, format };
+    }
+    const { admin, user } = await authenticatePrivacy(request);
     const read = async (offset: number, limit = 65536) => {
       const { data, error } = await admin.rpc('read_account_export_chunk', { p_id: id, p_user_id: user.id, p_offset: offset, p_limit: limit });
       if (error) throw privacyRpcFailure(error, 'download_unavailable');
@@ -60,7 +66,7 @@ async function readRequest(request: Request, context: { params: Promise<{ id: st
       });
       return new Response(stream, { headers: { 'Content-Type': 'application/pdf',
         'Content-Disposition': 'attachment; filename="dad-health-my-data.pdf"', 'Cache-Control': 'private, no-store',
-        Vary: 'Authorization, Cookie', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' } });
+        Vary: 'Authorization, Cookie, Accept, Sec-Fetch-Mode', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' } });
     }
     let offset = 0; let first = true;
     const encoder = new TextEncoder();
@@ -78,6 +84,20 @@ async function readRequest(request: Request, context: { params: Promise<{ id: st
     });
     return new Response(stream, { headers: { 'Content-Type': 'application/json',
       'Content-Disposition': 'attachment; filename="dad-health-data.json"', 'Cache-Control': 'private, no-store',
-      Vary: 'Authorization, Cookie', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' } });
-  } catch (error) { return privacyFailure(error, request); }
+      Vary: 'Authorization, Cookie, Accept, Sec-Fetch-Mode', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' } });
+  } catch (error) {
+    const failure = privacyFailure(error, request);
+    // A browser navigation may authenticate and continue. An API client still
+    // receives the original 401/404. Neither redirect grants artifact access.
+    if (navigation && (failure.status === 401 || failure.status === 404)) {
+      const query = new URLSearchParams({ download: navigation.id, format: navigation.format,
+        [failure.status === 401 ? 'signin' : 'unavailable']: '1' });
+      return new Response(null, { status: 303, headers: {
+        Location: '/privacy-request/confirm?' + query.toString(),
+        'Cache-Control': 'private, no-store', Vary: 'Authorization, Cookie, Accept, Sec-Fetch-Mode',
+        'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow',
+      } });
+    }
+    return failure;
+  }
 }

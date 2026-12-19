@@ -57,7 +57,6 @@ test('supported SQL export resumes provider run/files, keeps Unicode/nulls, sort
   const n=Number(url.at(-1));return new Response(JSON.stringify({id:id(n+3),event:'app_opened',timestamp:input.cutoff,distinct_id:owner,properties:{text:'é 😀\nline',nullable:null}})+'\n');
  };
  const run=()=>reader.readPosthogExportPage(input,state,async next=>{state=structuredClone(next);},transport);
- for(let i=0;i<3;i++)assert.equal(await run(),null);
  const result=await run();assert.equal(created,1);assert.equal(result.results.length,2);assert.equal(result.results[0][0],id(4));assert.equal(result.results[0][4].nullable,null);
  assert.ok(calls.every(([url])=>!url.includes('/query/')));
 });
@@ -65,7 +64,7 @@ test('missing capability, hostile storage URL, failed run and poisoned over-limi
  config();const input={aliases:[owner],cutoff:new Date().toISOString(),limit:101,pass:'events'};
  delete process.env.POSTHOG_OWNER_SQL_EXPORTS_VERIFIED;
  await assert.rejects(reader.readPosthogExportPage(input,undefined,async()=>{},async()=>{throw Error('no call');}),e=>e.code==='analytics_export_capability_required');
- config();let state;await reader.readPosthogExportPage(input,undefined,async s=>state=s,async()=>Response.json({id:id(1)}));
+ config();let state;await reader.readPosthogExportPage(input,undefined,async s=>state=s,async(_url,init)=>init.method==='POST'?Response.json({id:id(1)}):Response.json({status:'Running'}));
  await assert.rejects(reader.readPosthogExportPage(input,state,async()=>{},async()=>Response.json({status:'Failed'})),e=>e.code==='analytics_export_provider_unavailable');
  state={...state,files:[id(2)],rows:[],fileIndex:0};
  await assert.rejects(reader.readPosthogExportPage(input,state,async()=>{},async()=>new Response(null,{status:302,headers:{location:'http://127.0.0.1/private'}})),e=>e.code==='analytics_export_download_host_required');
@@ -133,12 +132,12 @@ test('billing consent route authenticates owner and withdrawal remains available
 
 test('large provider pages reduce keyset batch size rather than truncate or restart the whole export',async()=>{
  config();let state;const input={aliases:[owner],cutoff:new Date().toISOString(),limit:101,pass:'events'};
- await reader.readPosthogExportPage(input,undefined,async s=>state=s,async()=>Response.json({id:id(1)}));
+ await reader.readPosthogExportPage(input,undefined,async s=>state=s,async(_url,init)=>init.method==='POST'?Response.json({id:id(1)}):Response.json({status:'Running'}));
  state={...state,files:[id(2)],fileIndex:0,rows:[]};
  const data=' '.repeat(17*1024*1024);
  const result=await reader.readPosthogExportPage(input,state,async s=>state=s,async url=>url.includes('/download/')?
   new Response(null,{status:302,headers:{location:'https://fixture-storage.invalid/file'}}):new Response(data));
  assert.equal(result,null);assert.equal(state.id,'');assert.equal(state.pageSize,50);
- await reader.readPosthogExportPage(input,state,async s=>state=s,async(_url,init)=>{assert.match(JSON.parse(init.body).hogql_query,/LIMIT 50$/);return Response.json({id:id(3)});});
+ await reader.readPosthogExportPage(input,state,async s=>state=s,async(_url,init)=>{if(init.method==='GET')return Response.json({status:'Running'});assert.match(JSON.parse(init.body).hogql_query,/LIMIT 50$/);return Response.json({id:id(3)});});
  assert.equal(state.id,id(3));
 });

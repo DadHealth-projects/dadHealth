@@ -19,6 +19,7 @@ interface AuthModalProps {
   onClose: () => void;
   onSuccess?: () => void;
   returnTo?: string;
+  existingAccountOnly?: boolean;
 }
 
 type AuthMode = "login" | "signup" | "forgot";
@@ -28,7 +29,7 @@ const OAUTH_PROVIDERS: { provider: Provider; label: string }[] = [
   { provider: "apple", label: "Continue with Apple" },
 ];
 
-export default function AuthModal({ open, onClose, onSuccess, returnTo }: AuthModalProps) {
+export default function AuthModal({ open, onClose, onSuccess, returnTo, existingAccountOnly = false }: AuthModalProps) {
   const [mode, setMode] = useState<AuthMode>("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -273,7 +274,7 @@ export default function AuthModal({ open, onClose, onSuccess, returnTo }: AuthMo
               >
                 Forgot password?
               </button>
-              <button
+              {!existingAccountOnly && <button
                 type="button"
                 onClick={() => {
                   setMode(mode === "login" ? "signup" : "login");
@@ -283,7 +284,7 @@ export default function AuthModal({ open, onClose, onSuccess, returnTo }: AuthMo
                 className="w-full text-center font-heading text-[11px] font-bold tracking-wider uppercase text-muted-foreground hover:text-primary transition-colors"
               >
                 {mode === "login" ? "Need an account? Create one" : "Already have an account? Sign in"}
-              </button>
+              </button>}
             </>
           )}
         </form>

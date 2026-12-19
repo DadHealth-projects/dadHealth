@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import vm from 'node:vm';import ts from 'typescript';import {readFileSync} from 'node:fs';import * as crypto from 'node:crypto';
-function load(path,deps,extras={}){const exports={};vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../'+path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports,Request,Response,URL,Date,Buffer,ReadableStream,TextEncoder,process:{env:{PRIVACY_RECENT_AUTH_SECONDS:'300',PRIVACY_CONFIRMATION_SECONDS:'120',PRIVACY_OPERATIONS_ENABLED:'true'}},require:id=>{assert.ok(id in deps,id);return deps[id];},...extras});return exports;}
+function load(path,deps,extras={}){const exports={};vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../'+path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports,Request,Response,URL,URLSearchParams,Date,Buffer,ReadableStream,TextEncoder,process:{env:{PRIVACY_RECENT_AUTH_SECONDS:'300',PRIVACY_CONFIRMATION_SECONDS:'120',PRIVACY_OPERATIONS_ENABLED:'true'}},require:id=>{assert.ok(id in deps,id);return deps[id];},...extras});return exports;}
 const owner='05000000-0000-4000-8000-000000000001',id='05000000-0000-4000-8000-000000000011';
 function harness(options={}){const h={calls:[],user:{id:owner,email:'owner@example.invalid',email_confirmed_at:new Date().toISOString(),last_sign_in_at:new Date().toISOString()},error:null};
 const admin={from:()=>({select:()=>({eq:async()=>({data:[],error:null})})}),auth:{getSession:async()=>({data:{session:{access_token:token()}}}),getUser:async()=>({data:{user:h.user},error:h.error})},rpc:async(name,args)=>{h.calls.push({name,args});return {data:{id,kind:'export',state:'queued'},error:null};}};
@@ -101,6 +101,24 @@ test('download uses authenticated owner and denies missing expired or other-owne
  const result=await route.GET(new Request('https://fixture.invalid/api/account/exports/'+id+'/download',{headers:{Authorization:'Bearer fixture','X-Privacy-Recovery':'a'.repeat(43)}}),{params:Promise.resolve({id})});
  assert.equal(result.status,404);assert.equal(seen[0].args.p_user_id,owner);
  h.h.user=null;assert.equal((await route.GET(new Request('https://fixture.invalid/api/account/exports/'+id+'/download'),{params:Promise.resolve({id})})).status,401);
+});
+
+test('browser navigation opens only download sign-in on auth failure and no private bytes',async()=>{
+ const h=harness();let reads=0;
+ h.admin.rpc=async(_name,args)=>{assert.equal(args.p_user_id,owner);reads++;return {data:null,error:null};};
+ const route=load('src/app/api/account/exports/[id]/download/route.ts',{'@/lib/privacy/auth':h.auth,'@/lib/privacy/export-pdf':{renderExportPdf(){throw Error('must not render denied artifact');}},'node:fs':{}});
+ const browser={Accept:'text/html,application/xhtml+xml','Sec-Fetch-Mode':'navigate'};
+ const get=(format,headers)=>route.GET(new Request('https://fixture.invalid/api/account/exports/'+id+'/download?format='+format,{headers}),{params:Promise.resolve({id})});
+ const user=h.h.user;h.h.user=null;
+ for(const format of ['pdf','json']){
+  const response=await get(format,browser);assert.equal(response.status,303);
+  assert.equal(response.headers.get('location'),'/privacy-request/confirm?download='+id+'&format='+format+'&signin=1');assert.equal(await response.text(),'');assert.equal(reads,0);
+  assert.equal((await get(format,{...browser,Authorization:'Bearer '+token()})).status,401);
+  assert.equal((await get(format,{...browser,'Sec-Fetch-Mode':'cors'})).status,401);
+ }
+ h.h.user=user;
+ const denied=await get('pdf',browser);assert.equal(denied.status,303);assert.equal(denied.headers.get('location'),'/privacy-request/confirm?download='+id+'&format=pdf&unavailable=1');assert.equal(await denied.text(),'');assert.equal(reads,1);
+ assert.equal((await get('pdf',{})).status,404);
 });
 
 test('Apple callback stores grant server-side and browser receives no provider token',async()=>{

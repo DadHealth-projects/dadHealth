@@ -8,10 +8,9 @@ type Event = { id: string; event: string; timestamp: string; distinctId: string;
 type State = { project: AnalyticsProject; completedLegacy?: { count: number; profiles: Profile[]; aliases: string[] }; phase: 'profiles' | 'events' | 'verify' | 'verify_profiles' | 'complete'; cutoff: string; startedAt: string;
   aliases?: string[]; profiles?: Profile[]; cursor?: string; hash?: string; count?: number;
   verifyCursor?: string; verifyHash?: string; verifyCount?: number;
-  ordering?: 'uuid-text-v1'; profileCursor?: string; profileVisited?: string[]; profileRead?: Profile[]; rebuilds?: number; providerRun?: ExportRun };
-// Internal transport seam, not a client input. Production deliberately has no
-// adapter until an owner-filtered bulk export capability is confirmed. /query/
-// is an interactive API, not a supported bulk-export fallback.
+  eventLimit?: number; ordering?: 'uuid-text-v1'; profileCursor?: string; profileVisited?: string[]; profileRead?: Profile[]; rebuilds?: number; providerRun?: ExportRun };
+// Internal transport seam, not a client input. Production uses only the
+// approved owner-filtered file export capability, never interactive /query/.
 export type RemoteAnalyticsEventReader = (input: {
   aliases: string[]; cutoff: string; cursor?: string; limit: number; project: AnalyticsProject;
 }) => Promise<unknown>;
@@ -25,9 +24,17 @@ const hash = (v: string) => createHash('sha256').update(v).digest('hex');
  * capture, provider writes or email lookup. Profiles must be linked to Auth UUID.
  * A changed provider result fails closed instead of completing a mixed export. */
 export async function captureRemoteAnalytics(admin: PrivacyAdmin, op: Operation, transport: typeof fetch = fetch,
-  readEvents?: RemoteAnalyticsEventReader) {
+  readEvents?: RemoteAnalyticsEventReader, options: { deadline?: number; maxSteps?: number; pageLimit?: number } = {}) {
+  const deadline = options.deadline ?? Date.now() + 40_000;
+  const hasTime = (ms: number) => Date.now() + ms <= deadline;
+  const maxSteps = options.maxSteps ?? 12;
+  const defaultLimit = options.pageLimit ?? 501;
   const call = async (name: string, args: Record<string, unknown> = {}) => {
-    const result = await admin.rpc(name, { p_id: op.id, p_lease: op.lease_token, ...args });
+    const request = admin.rpc(name, { p_id: op.id, p_lease: op.lease_token, ...args });
+    // Supabase's PostgREST builder accepts an abort signal. A lost response
+    // remains safe because the next turn rereads the durable revision/cursor.
+    const result = await (typeof request.abortSignal === 'function'
+      ? request.abortSignal(AbortSignal.timeout(Math.max(1, deadline - Date.now()))) : request);
     if (result.error || !result.data) throw new PrivacyError('analytics_export_storage_unavailable');
     return result.data;
   };
@@ -95,15 +102,19 @@ export async function captureRemoteAnalytics(admin: PrivacyAdmin, op: Operation,
   }
   async function events(cursor?: string) {
     if (!state.aliases?.length || (cursor && !uuid(cursor))) throw new PrivacyError('analytics_export_invalid');
-    const input = { aliases: state.aliases, cutoff: state.cutoff, cursor, limit: 101, project: state.project };
+    const limit = state.eventLimit ?? defaultLimit;
+    if (!Number.isInteger(limit) || limit < 2 || limit > 501) throw new PrivacyError('analytics_export_invalid');
+    const input = { aliases: state.aliases, cutoff: state.cutoff, cursor, limit, project: state.project };
     const page = readEvents ? await readEvents(input) : await readPosthogExportPage(
       { ...input, pass: `${state.phase}:${state.rebuilds ?? 0}` }, state.providerRun,
-      run => save({ ...state, providerRun: run }), transport, state.project);
+      run => save({ ...state, providerRun: run }), transport, state.project, deadline);
     if (page === null) return null;
-    if (!object(page) || !Array.isArray(page.results) || page.results.length > 101 || page.error || page.query_status || page.is_cached === true)
+    if (!object(page) || !Array.isArray(page.results) || page.results.length > limit || page.error || page.query_status || page.is_cached === true)
       throw new PrivacyError('analytics_export_invalid');
-    const pageSize = page.pageSize ?? 101;
-    if (typeof pageSize !== 'number' || !Number.isInteger(pageSize) || pageSize < 2 || pageSize > 101 || page.results.length > pageSize)
+    const pageSize = page.pageSize ?? limit;
+    const nextLimit = page.nextLimit ?? limit;
+    if (typeof pageSize !== 'number' || !Number.isInteger(pageSize) || pageSize < 2 || pageSize > limit || page.results.length > pageSize
+      || typeof nextLimit !== 'number' || !Number.isInteger(nextLimit) || nextLimit < 2 || nextLimit > limit)
       throw new PrivacyError('analytics_export_invalid');
     const rows: Event[] = [];
     for (const row of page.results) {
@@ -117,7 +128,7 @@ export async function captureRemoteAnalytics(admin: PrivacyAdmin, op: Operation,
       if ((cursor && event.id <= cursor) || (rows.length && event.id <= rows[rows.length - 1].id)) throw new PrivacyError('analytics_export_changed');
       rows.push(event);
     }
-    return { more: rows.length === pageSize, rows: rows.slice(0, pageSize - 1) };
+    return { more: rows.length === pageSize, rows: rows.slice(0, pageSize - 1), nextLimit };
   }
   async function save(next: State, records: Event[] = []) {
     const result = await call('save_account_export_analytics', { p_revision: revision, p_state: next, p_records: records });
@@ -136,9 +147,9 @@ export async function captureRemoteAnalytics(admin: PrivacyAdmin, op: Operation,
     await rebuild();
   }
 
-  // Bound work per worker turn. Successful paging releases the lease without
-  // consuming the transient-failure budget; the existing scheduler continues.
-  for (let page = 0; page < 2; page++) {
+  // Bounded by wall-clock budget as well as a step ceiling; permit a completed
+  // provider job to flow through several durable stages in a single invocation.
+  work: for (let page = 0; page < maxSteps && hasTime(10_000); page++) {
     if (state.phase === 'profiles' || state.phase === 'verify_profiles') {
       const result = await profiles();
       if (result.next) {
@@ -155,18 +166,36 @@ export async function captureRemoteAnalytics(admin: PrivacyAdmin, op: Operation,
     } else if (state.phase === 'events' || state.phase === 'verify') {
       const verify = state.phase === 'verify';
       const result = await events(verify ? state.verifyCursor : state.cursor);
-      if (!result) break;
-      let digest = (verify ? state.verifyHash : state.hash) ?? '';
-      for (const event of result.rows) digest = hash(digest + canonical(event));
-      const count = ((verify ? state.verifyCount : state.count) ?? 0) + result.rows.length;
-      const cursor = result.rows.at(-1)?.id ?? (verify ? state.verifyCursor : state.cursor);
-      if (verify && !result.more) {
-        if (count !== state.count || digest !== state.hash) await rebuild();
-        else await save({ ...state, phase: 'verify_profiles', verifyCount: count, verifyHash: digest });
-      } else if (verify) await save({ ...state, verifyCursor: cursor, verifyCount: count, verifyHash: digest });
-      else await save({ ...state, phase: result.more ? 'events' : 'verify', cursor, count, hash: digest }, result.rows);
+      if (!result || !hasTime(2_000)) break;
+      if (verify) {
+        let digest = state.verifyHash ?? '';
+        for (const event of result.rows) digest = hash(digest + canonical(event));
+        const count = (state.verifyCount ?? 0) + result.rows.length;
+        const cursor = result.rows.at(-1)?.id ?? state.verifyCursor;
+        if (!result.more && (count !== state.count || digest !== state.hash)) await rebuild();
+        else await save({ ...state, phase: result.more ? 'verify' : 'verify_profiles',
+          verifyCursor: cursor, verifyCount: count, verifyHash: digest,
+          eventLimit: result.nextLimit, providerRun: undefined });
+      } else {
+        // Provider pages can be larger than the existing SQL RPC's 100-record
+        // cap. Atomically advance the cursor/hash/count with each staged chunk.
+        // If a lease is lost mid-page, resume from the last committed UUID;
+        // the original cutoff and the independent verification pass are intact.
+        for (let offset = 0; offset < Math.max(1, result.rows.length); offset += 100) {
+          if (!hasTime(2_000)) break work;
+          const records = result.rows.slice(offset, offset + 100);
+          let digest = state.hash ?? '';
+          for (const event of records) digest = hash(digest + canonical(event));
+          const count = (state.count ?? 0) + records.length;
+          const cursor = records.at(-1)?.id ?? state.cursor;
+          const more = result.more || offset + records.length < result.rows.length;
+          await save({ ...state, phase: more ? 'events' : 'verify', cursor, count, hash: digest,
+            eventLimit: result.nextLimit, providerRun: undefined }, records);
+        }
+      }
     }
     if (state.phase === 'complete') {
+      if (!hasTime(5_000)) break;
       if (state.project === '162656') {
         const result = await call(
           'advance_account_export_analytics_project',
@@ -187,6 +216,6 @@ export async function captureRemoteAnalytics(admin: PrivacyAdmin, op: Operation,
     }
   }
   await checkpoint(admin, op, { state: 'queued', lease_token: null, lease_until: null,
-    attempts: Math.max(0, op.attempts - 1), next_attempt_at: new Date().toISOString() });
+    attempts: Math.max(0, op.attempts - 1), failure_code: null, next_attempt_at: new Date().toISOString() });
   return false;
 }

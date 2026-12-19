@@ -19,7 +19,6 @@ function PrivacyRequestForOwner({owner,apple,openAuthModal}:{owner?:string;apple
  const [status,setStatus]=useState<View|null>(null);
  const [message,setMessage]=useState(''); const [busy,setBusy]=useState(false);
  const lock=useRef(false); const reading=useRef(false); const activeCalls=useRef(0); const alive=useRef(false); const request=useRef<AbortController|null>(null);
- const [download,setDownload]=useState<string|null>(null);
  const call=useCallback(async(path:string,body?:unknown,recovery?:string)=>{
   request.current?.abort();const controller=new AbortController();request.current=controller;
   activeCalls.current+=1;
@@ -42,8 +41,6 @@ function PrivacyRequestForOwner({owner,apple,openAuthModal}:{owner?:string;apple
  },[call]);
  useEffect(()=>{
   alive.current=true;
-  const id=new URLSearchParams(window.location.search).get('download');
-  if(id&&/^[0-9a-f-]{36}$/i.test(id))setDownload(id);
   try {const saved=JSON.parse(sessionStorage.getItem('dadhealth.privacy.operation')||'null');
    if(saved&&typeof saved.owner==='string'&&(owner===saved.owner||!owner&&saved.kind==='delete')&&/^[0-9a-f-]{36}$/i.test(saved.id)&&['delete','export'].includes(saved.kind)&&/^[\w-]{43}$/.test(saved.recovery)) {
     setPending(saved);void refresh(saved);
@@ -95,10 +92,6 @@ function PrivacyRequestForOwner({owner,apple,openAuthModal}:{owner?:string;apple
   <h1 className="font-heading text-3xl font-bold">Your data</h1>
   <p>Sign in with your existing account to confirm an export or deletion. An email address alone does not authorise either action.</p>
   <button className={button} onClick={openAuthModal}>{owner?'Confirm sign-in':'Sign in'}</button>
-  {download && owner ? <div className="flex flex-wrap gap-3">
-    <a className={button} href={'/api/account/exports/'+download+'/download?format=pdf'}>Read my data (PDF)</a>
-    <a className={button} href={'/api/account/exports/'+download+'/download?format=json'}>Structured copy (JSON)</a>
-  </div> : null}
   <p>Exports contain saved check-ins, Journal, activity and account information. Photos are listed, not attached. Unsynced device drafts are not included. Keep your file safe.</p>
   <p>Deleting your account permanently removes personal information. Empty community placeholders may remain to preserve replies. Calendars you own are removed; invited-parent associations are removed.</p>
   <p>Deletion does not cancel subscriptions. Manage Apple subscriptions in Settings → your name → Subscriptions, Google Play subscriptions in Payments & subscriptions, or web subscriptions through your membership controls.</p>

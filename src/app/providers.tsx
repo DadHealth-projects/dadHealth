@@ -52,8 +52,8 @@ export default function Providers({ children }: { children: ReactNode }) {
           <ClientBrandProvider>
             <ProProvider>
               {children}
-              <OnboardingCheck />
-              <OneSignalManager />
+              {pathname !== "/privacy-request/confirm" && <OnboardingCheck />}
+              {pathname !== "/privacy-request/confirm" && <OneSignalManager />}
             </ProProvider>
           </ClientBrandProvider>
         </AuthProvider>
