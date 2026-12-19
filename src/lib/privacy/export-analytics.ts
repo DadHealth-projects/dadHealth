@@ -8,7 +8,7 @@ type Event = { id: string; event: string; timestamp: string; distinctId: string;
 type State = { project: AnalyticsProject; completedLegacy?: { count: number; profiles: Profile[]; aliases: string[] }; phase: 'profiles' | 'events' | 'verify' | 'verify_profiles' | 'complete'; cutoff: string; startedAt: string;
   aliases?: string[]; profiles?: Profile[]; cursor?: string; hash?: string; count?: number;
   verifyCursor?: string; verifyHash?: string; verifyCount?: number;
-  profileCursor?: string; profileVisited?: string[]; profileRead?: Profile[]; rebuilds?: number; providerRun?: ExportRun };
+  ordering?: 'uuid-text-v1'; profileCursor?: string; profileVisited?: string[]; profileRead?: Profile[]; rebuilds?: number; providerRun?: ExportRun };
 // Internal transport seam, not a client input. Production deliberately has no
 // adapter until an owner-filtered bulk export capability is confirmed. /query/
 // is an interactive API, not a supported bulk-export fallback.
@@ -129,6 +129,13 @@ export async function captureRemoteAnalytics(admin: PrivacyAdmin, op: Operation,
     if (result.revision !== revision + 1) throw new PrivacyError('analytics_export_conflict');
     revision = result.revision; state = result.state;
   }
+  // Restart incompatible unfinished pagination using the
+  // existing lease-protected, revision-checked recovery RPC.
+  if (!readEvents && state.ordering !== 'uuid-text-v1'
+    && state.phase !== 'profiles') {
+    await rebuild();
+  }
+
   // Bound work per worker turn. Successful paging releases the lease without
   // consuming the transient-failure budget; the existing scheduler continues.
   for (let page = 0; page < 2; page++) {
@@ -142,7 +149,7 @@ export async function captureRemoteAnalytics(admin: PrivacyAdmin, op: Operation,
         else await save({ ...state, phase: 'complete', profileRead: undefined, profileCursor: undefined, profileVisited: undefined });
       } else {
         const aliases = [...new Set([op.user_id, ...result.rows.flatMap(p => p.distinctIds)])].sort();
-        await save({ ...state, phase: 'events', profiles: result.rows, aliases, hash: '', count: 0,
+        await save({ ...state, phase: 'events', ordering: 'uuid-text-v1', profiles: result.rows, aliases, hash: '', count: 0,
           profileRead: undefined, profileCursor: undefined, profileVisited: undefined });
       }
     } else if (state.phase === 'events' || state.phase === 'verify') {

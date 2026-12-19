@@ -19,7 +19,7 @@ export async function readPosthogExportPage(input: Input, saved: ExportRun | und
   if (!input.aliases.length || input.aliases.some(a => !a || a.length > 512) || input.limit !== 101
     || !Number.isFinite(Date.parse(input.cutoff)) || (input.cursor && !id(input.cursor))) throw new PrivacyError('analytics_export_invalid');
   const base = `https://eu.posthog.com/api/projects/${project}/file_download_batch_exports/`;
-  const key = createHash('sha256').update(JSON.stringify({ project, input })).digest('hex');
+  const key = createHash('sha256').update(JSON.stringify({ project, input, ordering: 'uuid-text-v1' })).digest('hex');
   async function api(path: string, body?: unknown, redirect: RequestRedirect = 'error') {
     const response = await transport(base + path, { method: body ? 'POST' : 'GET', redirect,
       signal: AbortSignal.timeout(8000), headers: { Authorization: `Bearer ${process.env.POSTHOG_API_KEY}`, 'Content-Type': 'application/json' },
@@ -30,9 +30,9 @@ export async function readPosthogExportPage(input: Input, saved: ExportRun | und
   const pageSize = saved?.key === key ? (saved.pageSize ?? 101) : 101;
   if (!Number.isInteger(pageSize) || pageSize < 2 || pageSize > 101) throw new PrivacyError('analytics_export_invalid');
   if (!saved || saved.key !== key || !saved.id) {
-    const query = `SELECT uuid AS id, event, timestamp, distinct_id, properties FROM events WHERE distinct_id IN (${input.aliases.map(quote).join(',')}) `
+    const query = `SELECT toString(uuid) AS id, event, timestamp, distinct_id, properties FROM events WHERE distinct_id IN (${input.aliases.map(quote).join(',')}) `
       + `AND timestamp <= ${quote(new Date(input.cutoff).toISOString())} `
-      + (input.cursor ? `AND uuid > ${quote(input.cursor)} ` : '') + `ORDER BY uuid LIMIT ${pageSize}`;
+      + (input.cursor ? `AND toString(uuid) > ${quote(input.cursor)} ` : '') + `ORDER BY toString(uuid) LIMIT ${pageSize}`;
     const response = await (await api('', { model: 'hogql', hogql_query: query,
       hogql_modifiers: { convertToProjectTimezone: false }, file: { format: 'JSONLines', max_size_mb: 1 } })).json();
     if (!id(response.id)) throw new PrivacyError('analytics_export_invalid');
@@ -94,8 +94,11 @@ export async function readPosthogExportPage(input: Input, saved: ExportRun | und
       }
       throw error;
     } finally { await reader.cancel().catch(() => undefined); }
-    await save({ ...saved, fileIndex: fileIndex + 1, rows });
-    return null;
+    saved = { ...saved, fileIndex: fileIndex + 1, rows };
+    await save(saved);
+    // Yield only when another file still needs downloading.
+    // A completed page can be validated in this worker turn.
+    if (saved.fileIndex! < saved.files!.length) return null;
   }
-  return { results: [...(saved.rows ?? [])].sort((a, b) => String(a[0]).localeCompare(String(b[0]))), pageSize };
+  return { results: [...(saved.rows ?? [])].sort((a, b) => String(a[0]) < String(b[0]) ? -1 : String(a[0]) > String(b[0]) ? 1 : 0), pageSize };
 }
