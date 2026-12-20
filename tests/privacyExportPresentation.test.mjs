@@ -55,7 +55,7 @@ const value={generatedAt:'2026-11-18T10:00:00Z',formatVersion:1,fieldExplanation
 }};
 test('actual PDF presentation logic excludes only raw top-level analytics while retaining saved data',async()=>{
  const input=()=> (async function*(){yield JSON.stringify(value);})();
- const current=await renderExportPdf(input(),value.generatedAt);
+ const current=await renderExportPdf(input(),value.generatedAt,undefined,undefined,3);
  try{console.log({syntheticFontLayoutPages:current.pages,analyticsRecords:4000});
  assert.ok(current.pages<=4);
  const text=C.pages.at(-1).flat().join(' ');assert.doesNotMatch(text,/RAW_/);
