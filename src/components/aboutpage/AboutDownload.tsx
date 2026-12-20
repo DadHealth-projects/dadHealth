@@ -1,4 +1,5 @@
 import HomepagePrimaryButton from "@/components/homepage/HomepagePrimaryButton";
+import StoreDownloadButtons from "@/components/marketing/StoreDownloadButtons";
 import {
   marketingArrowClass,
   marketingSectionClass,
@@ -13,6 +14,7 @@ export default function AboutDownload() {
         <HomepagePrimaryButton href="/waitlist" className="mt-7">
           Join the waitlist <span aria-hidden="true" className={marketingArrowClass}>→</span>
         </HomepagePrimaryButton>
+        <StoreDownloadButtons prelaunch />
       </div>
     </section>
   );
