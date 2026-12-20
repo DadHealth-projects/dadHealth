@@ -60,7 +60,7 @@ export async function processExport(admin: PrivacyAdmin, o: Operation, deadline 
   if (metadata.error || !metadata.data || !Number.isSafeInteger(metadata.data.bytes)) throw new PrivacyError('artifact_unavailable');
   const saved = o.checkpoint?.exportPresentation as { version: number; mode: string; html: string; hashes: string[] } | undefined;
   const legacy = Boolean(o.handoff_at && !saved);
-  if (saved && ![2, PDF_PRESENTATION_VERSION].includes(saved.version)) throw new PrivacyError('presentation_version_unavailable');
+  if (saved && ![2, 3, PDF_PRESENTATION_VERSION].includes(saved.version)) throw new PrivacyError('presentation_version_unavailable');
   let attachment: ReturnType<typeof exportAttachment> = null;
   let attachments: Array<{ filename: string; content: string }> | undefined;
   // Above this conservative raw-byte threshold the encoded email cannot fit.
@@ -87,9 +87,9 @@ export async function processExport(admin: PrivacyAdmin, o: Operation, deadline 
         } finally { await pdf.dispose(); }
       } catch (error) {
         if (!(error instanceof PdfRenderDeadlineError)) throw error;
-        // The immutable JSON and authenticated PDF download remain available.
-        // Never change a persisted attachment-mode presentation or retry bytes.
-        if (saved) throw new PrivacyError('export_pdf_budget_exceeded');
+        // Retry attachment preparation instead of sending a redirect email.
+        // Preserve the captured data and any existing presentation.
+        throw new PrivacyError('export_pdf_budget_exceeded');
       }
     }
   }
@@ -105,7 +105,14 @@ export async function processExport(admin: PrivacyAdmin, o: Operation, deadline 
     : `<p>Your Dad Health data is ready. Sign in to your account to download it.</p><p><a href="${href}">Download your data</a></p><p>This download expires at ${new Date(expiry).toISOString()}.</p>`;
   if (legacy) attachments = attachment ? [attachment] : undefined;
   else {
-    if (!saved && Date.now() + 26_000 > deadline) attachments = undefined;
+    if (!saved && Date.now() + 26_000 > deadline) {
+      throw new PrivacyError('export_preparation_deadline_exceeded');
+    }
+    // New export emails must contain both attachments.
+    // Preserve previously saved presentations for idempotent retries.
+    if (!saved && !attachments) {
+      throw new PrivacyError('export_attachment_budget_exceeded');
+    }
     html = saved?.html ?? exportEmailHtml(Boolean(attachments), pdfHref, expiry, origin, jsonHref);
     const mode = attachments ? 'attachments' : 'link';
     const hashes = (attachments ?? []).map(a => createHash('sha256').update(a.content).digest('hex'));
@@ -118,9 +125,7 @@ export async function processExport(admin: PrivacyAdmin, o: Operation, deadline 
     }
   }
   if (Date.now() + 24_000 > deadline) {
-    await checkpoint(admin, o, { state: 'queued', lease_token: null, lease_until: null,
-      attempts: Math.max(0, o.attempts - 1), ...(o.handoff_at ? {} : { failure_code: null }), next_attempt_at: new Date().toISOString() });
-    return;
+    throw new PrivacyError('export_handoff_deadline_exceeded');
   }
   // Last DB operation before the external handoff rechecks Auth email and
   // serializes authorization with deletion. Never substitute a changed email.

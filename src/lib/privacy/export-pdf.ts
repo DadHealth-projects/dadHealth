@@ -10,7 +10,7 @@ import { setImmediate as yieldTurn } from 'node:timers/promises';
 
 // Version 2 remains pinned for existing email attachment retries.
 // Version 3 packs saved fields into readable records and leaves raw telemetry in JSON.
-export const PDF_PRESENTATION_VERSION = 3;
+export const PDF_PRESENTATION_VERSION = 4;
 const fontFiles = [
   () => readFileSync(join(process.cwd(), 'public/fonts/privacy-export/Barlow-Regular.ttf')),
   () => readFileSync(join(process.cwd(), 'public/fonts/privacy-export/NotoSans-Regular.ttf')),
@@ -37,6 +37,211 @@ const readableLabels: Record<string, string> = {
   imported_workouts: 'Imported workouts', weight_logs: 'Weight history', weight_preferences: 'Weight preferences',
   sleep_logs: 'Sleep history', steps_logs: 'Steps history', body_metrics: 'Body measurements',
 };
+// Explicit user-facing columns for the readable PDF.
+const reportColumns: Record<string, Record<string, string>> = {
+  likes: {
+    created_at: 'Liked on',
+  },
+  comment_likes: {
+    created_at: 'Liked on',
+  },
+  notification_inbox_events: {
+    created_at: 'Received on',
+    type: 'Notification',
+    read_at: 'Read on',
+  },
+  sharedCalendars: {
+    role: 'Calendar role',
+  },
+  photoManifest: {
+    createdAt: 'Uploaded on',
+  },
+  present_dad_preferences: {
+    intro_seen_at: 'Introduction viewed on',
+  },
+  scoring_timezone_history: {
+    timezone: 'Time zone',
+    effective_week_start: 'Effective week',
+  },
+
+  dad_dates: {
+    name: 'Activity',
+    age_range: 'Age range',
+    budget: 'Budget',
+    description: 'Description',
+  },
+  mind_plan_completions: {
+    completed_on: 'Date',
+    action_number: 'Action completed',
+  },
+  mind_plans: {
+    started_on: 'Started on',
+    action_summary: 'Planned actions',
+  },
+  earned_badges: {
+    earned_at: 'Date earned',
+  },
+  weekly_challenge_participants: {
+    joined_at: 'Joined on',
+    completed_at: 'Completed on',
+  },
+  weekly_report_snapshots: {
+    reporting_week_start: 'Week beginning',
+    mind_score: 'Mind score',
+    body_score: 'Body score',
+    bond_score: 'Bond score',
+  },
+  user_saved_recipes: {
+    saved_at: 'Saved on',
+  },
+  workout_completions: {
+    completed_at: 'Completed on',
+  },
+  dad_day_searches: {
+    searched_at: 'Date',
+    budget: 'Budget',
+    result_count: 'Results',
+  },
+  user_streak_freezes: {
+    week_start: 'Week beginning',
+    missed_date: 'Missed date',
+  },
+  community_reports: {
+    created_at: 'Date',
+    reason: 'Reason',
+    explanation: 'Explanation',
+  },
+
+  user_profile: {
+    display_name: 'Name',
+    parent_type: 'Parent type',
+    timezone: 'Time zone',
+    created_at: 'Member since',
+  },
+  posts: {
+    created_at: 'Date',
+    tag: 'Topic',
+    content: 'Post',
+  },
+  comments: {
+    createdAt: 'Date',
+    content: 'Comment',
+  },
+  milestones: {
+    date: 'Date',
+    tag: 'Category',
+    text: 'Milestone',
+  },
+  workouts: {
+    title: 'Workout',
+    duration_mins: 'Minutes',
+    exercise_summary: 'Exercises',
+  },
+  mind_reset_sessions: {
+    activity_date: 'Date',
+    active_seconds: 'Duration',
+  },
+  present_dad_sessions: {
+    started_at: 'Date',
+    status: 'Status',
+    completed_duration_seconds: 'Duration',
+  },
+  subscription_entitlements: {
+    plan: 'Plan',
+    status: 'Status',
+    provider: 'Provider',
+    current_period_end: 'Current period ends',
+    auto_renews: 'Automatic renewal',
+  },
+  optionalAnalyticsConsent: {
+    createdAt: 'Consent given',
+    withdrawnAt: 'Consent withdrawn',
+  },
+  billingAnalyticsChoice: {
+    granted: 'Consent granted',
+    grantedAt: 'Date granted',
+    updatedAt: 'Last updated',
+  },
+  user_streaks: {
+    streak_count: 'Streak',
+    last_activity_date: 'Last activity',
+  },
+
+  weight_logs: {
+    logged_at: 'Date',
+    weight_kg: 'Weight (kg)',
+    source: 'Source',
+  },
+  weight_preferences: {
+    weight_unit: 'Preferred weight unit',
+  },
+  body_metrics: {
+    recorded_at: 'Date',
+    metric_type: 'Measurement',
+    value: 'Value',
+    source: 'Source',
+  },
+  sleep_logs: {
+    date: 'Date',
+    hours: 'Hours',
+    quality: 'Quality',
+    source: 'Source',
+  },
+  mood_logs: {
+    date: 'Date',
+    mood_value: 'Mood',
+    energy_level: 'Energy',
+    stress_level: 'Stress',
+    connection_level: 'Connection',
+  },
+  imported_workouts: {
+    started_at: 'Date',
+    activity_type: 'Activity',
+    duration_seconds: 'Duration',
+    provider: 'Source',
+  },
+  activity_logs: {
+    activity_date: 'Date',
+    activity_type: 'Activity',
+    duration_minutes: 'Minutes',
+    intensity: 'Intensity',
+    notes: 'Notes',
+  },
+  workout_sessions: {
+    performed_at: 'Date',
+    exercise_name: 'Exercise',
+    duration_minutes: 'Minutes',
+    calories: 'Calories',
+  },
+  bond_logs: {
+    created_at: 'Date',
+    activity_type: 'Activity',
+    minutes: 'Minutes',
+    quality: 'Quality',
+  },
+  journal_entries: {
+    created_at: 'Date',
+    prompt: 'Prompt',
+    content: 'Entry',
+    tag: 'Tag',
+  },
+  meal_plans: {
+    created_at: 'Date',
+    name: 'Meal plan',
+    meal_summary: 'Meals',
+    kcal: 'Calories',
+  },
+  notification_preferences: {
+    notification_type: 'Notification',
+    enabled: 'Enabled',
+    send_time: 'Time',
+  },
+  user_integrations: {
+    provider: 'Health service',
+    connected_at: 'Connected on',
+  },
+};
+
 export function exportFieldLabel(key: string) {
   return labels[key] ?? key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
 }
@@ -48,8 +253,9 @@ export function exportFieldLabel(key: string) {
 export class PdfRenderDeadlineError extends Error {}
 
 export async function renderExportPdf(chunks: AsyncIterable<string>, generatedAt: string, signal?: AbortSignal, deadline?: number, presentationVersion: number = PDF_PRESENTATION_VERSION) {
-  if (![2, PDF_PRESENTATION_VERSION].includes(presentationVersion)) throw new Error('Unknown PDF presentation');
-  const compact = presentationVersion === 3;
+  if (![2, 3, PDF_PRESENTATION_VERSION].includes(presentationVersion)) throw new Error('Unknown PDF presentation');
+  const compact = presentationVersion >= 3;
+  const tableReport = presentationVersion === 4;
   const checkBudget = () => {
     signal?.throwIfAborted();
     if (deadline !== undefined && Date.now() >= deadline) throw new PdfRenderDeadlineError('PDF render budget exceeded');
@@ -187,6 +393,254 @@ export async function renderExportPdf(chunks: AsyncIterable<string>, generatedAt
       }
       cursor += heading ? 3 : 2;
     }
+    // Version 4: bounded, readable tables using existing fonts.
+    let reportSection = '';
+    let reportRow: Record<string, string> = {};
+
+    function reportValue(key: string, value: string) {
+      if ([
+        'duration_seconds',
+        'active_seconds',
+        'completed_duration_seconds',
+      ].includes(key) && value.trim() !== '') {
+        const seconds = Number(value);
+        if (Number.isFinite(seconds) && seconds >= 0) {
+          const minutes = Math.floor(seconds / 60);
+          const remaining = Math.round(seconds % 60);
+          return [
+            minutes ? minutes + ' min' : '',
+            remaining ? remaining + ' sec' : '',
+          ].filter(Boolean).join(' ') || '0 sec';
+        }
+      }
+
+      if ([
+        'metric_type', 'status', 'quality',
+        'notification_type', 'intensity',
+        'parent_type',
+      ].includes(key) &&
+          /^[a-z][a-z0-9_ ]*$/.test(value)) {
+        return value.replace(/_/g, ' ')
+          .replace(/^./, char => char.toUpperCase());
+      }
+
+      if (value === 'No saved value (null)') return 'Not recorded';
+      if (value === 'True') return 'Yes';
+      if (value === 'False') return 'No';
+      if (key === 'source' || key === 'provider') {
+        return ({
+          apple_health: 'Apple Health',
+          health_connect: 'Health Connect',
+          manual: 'Manual entry',
+        } as Record<string, string>)[value] ?? value;
+      }
+      if (key === 'weight_unit') {
+        return ({
+          kg: 'Kilograms',
+          lb: 'Pounds',
+          st: 'Stone',
+        } as Record<string, string>)[value] ?? value;
+      }
+      if (
+        value.length >= 10 &&
+        value[4] === '-' &&
+        value[7] === '-' &&
+        (value.length === 10 || value[10] === 'T')
+      ) {
+        const date = new Date(value);
+        if (Number.isFinite(date.getTime())) {
+          return new Intl.DateTimeFormat('en-GB', {
+            day: '2-digit', month: 'short', year: 'numeric',
+            timeZone: 'UTC',
+            ...(value.includes('T') ? {
+              hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
+            } : {}),
+          }).format(date);
+        }
+      }
+      return value;
+    }
+
+    function reportCells(values: string[], header = false) {
+      const cellWidth = (doc.page.width - 96) / values.length;
+      const cells = values.map(value =>
+        lines(value, 10, header, cellWidth - 12));
+      const height = Math.max(...cells.map(cell =>
+        cell.reduce((sum, line) => sum + line.height, 0))) + 12;
+
+      doc.rect(48, cursor, doc.page.width - 96, height)
+        .fill(header ? '#242424' : '#151515');
+
+      cells.forEach((cell, index) => {
+        let y = cursor + 6;
+        for (const line of cell) {
+          let x = 54 + index * cellWidth;
+          for (const run of line.runs) {
+            doc.font(run.font).fontSize(line.size)
+              .fillColor(header ? '#C8F55A' : '#FFFFFF')
+              .text(run.text, x, y, { lineBreak: false });
+            x += run.width;
+          }
+          y += line.height;
+        }
+      });
+
+      cursor += height + 2;
+    }
+
+    const reportSections = new Map<string, {
+      total: number;
+      rows: Record<string, string>[];
+    }>();
+
+    const profileDetails: Record<string, string> = {};
+    const profileFields: Record<string, string> = {
+      pronouns: 'Pronouns',
+      challenge: 'Current challenge',
+      commitment: 'Commitment',
+      child_age_band: 'Child age group',
+      custody_pattern: 'Parenting arrangement',
+      custody_arrangement: 'Custody arrangement',
+      current_support: 'Current support',
+      dad_years: 'Years as a dad',
+      goals: 'Goals',
+      kids_ages: "Children's ages",
+    };
+
+    function reportRecord() {
+      const columns = reportColumns[reportSection];
+      if (columns) {
+        let section = reportSections.get(reportSection);
+        if (!section) {
+          section = { total: 0, rows: [] };
+          reportSections.set(reportSection, section);
+        }
+        section.total++;
+        if (section.rows.length < 30 &&
+            Object.keys(reportRow).length) {
+          section.rows.push(reportRow);
+        }
+      }
+      reportRow = {};
+    }
+
+    function renderReportSections() {
+      const sections = Array.from(reportSections.entries());
+      const availableHeight =
+        (bottom - cursor - 30) + 19 * (bottom - 78);
+
+      // Reserve space for every populated section.
+      const sectionBudget = availableHeight /
+        Math.max(1, sections.length);
+
+      for (const [name, section] of sections) {
+        checkBudget();
+        const columns = reportColumns[name];
+        const keys = Object.keys(columns);
+        const cellWidth = (doc.page.width - 96) / keys.length;
+        let used = 100;
+        let shown = 0;
+
+        function rowHeight(values: string[]) {
+          return Math.max(...values.map(value =>
+            lines(value, 10, false, cellWidth - 12)
+              .reduce((sum, line) => sum + line.height, 0))) + 14;
+        }
+
+        function heading() {
+          const titles: Record<string, string> = {
+            subscription_entitlements: 'Subscription',
+            mood_logs: 'Mood history',
+            notification_inbox_events: 'Notification history',
+            photoManifest: 'Uploaded photos',
+            sharedCalendars: 'Shared calendars',
+            scoring_timezone_history: 'Time zone history',
+            optionalAnalyticsConsent: 'Analytics consent',
+            billingAnalyticsChoice: 'Billing analytics preference',
+          };
+          compactText(titles[name] ?? readableLabels[name] ??
+            exportFieldLabel(name), 14, 0, true);
+          reportCells(Object.values(columns), true);
+        }
+
+        if (cursor + 110 > bottom - 24) {
+          if (page >= 20) throw new Error('PDF section budget exceeded');
+          doc.addPage();
+        }
+
+        heading();
+
+        for (const row of section.rows) {
+          const values = keys.map(key => {
+            const value = reportValue(
+              key, row[key] ?? 'Not recorded');
+            return value.length > 160
+              ? value.slice(0, 160) + '...'
+              : value;
+          });
+
+          const height = rowHeight(values);
+          if (used + height > sectionBudget) break;
+
+          if (cursor + height + 35 > bottom - 24) {
+            if (page >= 20) break;
+            doc.addPage();
+            heading();
+            used += 70;
+          }
+
+          if (cursor + height + 35 > bottom - 24) break;
+
+          reportCells(values);
+          used += height;
+          shown++;
+        }
+
+        compactText(
+          'Showing ' + shown + ' of ' + section.total +
+          ' saved records. Full details in your JSON copy.',
+          9, 0, false
+        );
+        cursor += 8;
+      }
+
+      const details = Object.entries(profileDetails);
+      if (details.length) {
+        if (cursor + 100 > bottom - 24) {
+          if (page >= 20) {
+            throw new Error('PDF profile budget exceeded');
+          }
+          doc.addPage();
+        }
+
+        compactText('Parenting profile', 14, 0, true);
+        reportCells(['Preference', 'Saved information'], true);
+
+        for (const [field, value] of details) {
+          const values = [
+            profileFields[field],
+            reportValue(field, value),
+          ];
+          const height = Math.max(...values.map(value =>
+            lines(value, 10, false,
+              (doc.page.width - 96) / 2 - 12)
+              .reduce((sum, line) => sum + line.height, 0)
+          )) + 14;
+
+          if (cursor + height > bottom - 24) {
+            if (page >= 20) {
+              throw new Error('PDF profile budget exceeded');
+            }
+            doc.addPage();
+            compactText('Parenting profile', 14, 0, true);
+            reportCells(['Preference', 'Saved information'], true);
+          }
+
+          reportCells(values);
+        }
+      }
+    }
+
     function flushCompactRow() {
       if (!compactRow) return;
       compactText(compactRow, 11, rowDepth, false);
@@ -247,6 +701,14 @@ export async function renderExportPdf(chunks: AsyncIterable<string>, generatedAt
         if (remaining.length) { doc.addPage(); continued = true; }
       }
     }
+    if (tableReport) {
+      compactText('Your Dad Health data', 25, 0, true);
+      compactText('Captured on: ' + reportValue('date', generatedAt), 11, 0, false);
+      compactText('Your saved health and activity information', 14, 0, true);
+      compactText('This report is a summary. Your complete JSON copy contains all saved records, additional details and full-length entries.', 11, 0, false);
+      compactText('These files contain personal information. Keep them somewhere safe.', 11, 0, false);
+      cursor += 12;
+    } else {
     text('Your Dad Health data', 22);
     text(`Captured on: ${generatedAt}`, 10);
     text('These files contain personal information. Keep them somewhere safe.');
@@ -254,6 +716,7 @@ export async function renderExportPdf(chunks: AsyncIterable<string>, generatedAt
     text('No saved value (null) differs from empty text, zero and an empty list. Unsupported symbols are shown as Unicode code points (U+...) and remain unchanged in the JSON copy.');
     if (compact) text('Technical analytics records and provider metadata are included in your complete JSON copy, not this readable PDF.');
     doc.moveDown();
+    }
     const stack: Array<{ type: string; count: number; key: string }> = [];
     // Skip only known telemetry sections of the captured JSON. Stream through
     // their tokens without retaining field values or allocating PDF rows.
@@ -268,7 +731,16 @@ export async function renderExportPdf(chunks: AsyncIterable<string>, generatedAt
       }
     }
     let key = '', value = '', scalar = false, scalarWritten = false, scalarLabel = '';
+    let reportField = '';
     function beginValue(isScalar = false) {
+      if (tableReport) {
+        reportField = key;
+        if (stack.length === 2 && stack[1].key === 'sections') {
+          reportSection = key;
+        }
+        key = '';
+        return;
+      }
       const parent = stack.at(-1);
       const label = parent?.type === 'array' ? `Item ${++parent.count}` : key ? (compact ? readableLabels[key] ?? exportFieldLabel(key) : exportFieldLabel(key)) : '';
       if (key && parent?.type === 'object') parent.count++;
@@ -276,7 +748,73 @@ export async function renderExportPdf(chunks: AsyncIterable<string>, generatedAt
       else if (label) text(label, parent?.type === 'array' ? 11 : 13, stack.length - 1);
       key = '';
     }
+    function nestedReportField(): string | undefined {
+      if (stack.length <= 4) return undefined;
+
+      const path = [
+        ...stack.slice(4).map(item => item.key),
+        reportField,
+      ].filter(Boolean).join('.');
+
+      if (reportSection === 'mind_plans' &&
+          path === 'actions.title') {
+        return 'action_summary';
+      }
+
+      if (reportSection === 'workouts' &&
+          path === 'exercises.name') {
+        return 'exercise_summary';
+      }
+
+      if (reportSection === 'meal_plans' &&
+          /^plan\.meals\.[^.]+\.name$/.test(path)) {
+        return 'meal_summary';
+      }
+
+      if (reportSection === 'weekly_report_snapshots') {
+        const match = path.match(
+          /^payload\.(?:report\.)?pillars\.(mind|body|bond)\.score\.value$/
+        );
+        if (match) return match[1] + '_score';
+      }
+
+      return undefined;
+    }
+
     function scalarText(printable: string, continuation = false) {
+      if (tableReport) {
+        const nestedField = nestedReportField();
+        if (nestedField) {
+          const previous = reportRow[nestedField] ?? '';
+          const separator = previous && !continuation
+            ? '; ' : '';
+          reportRow[nestedField] =
+            (previous + separator + printable).slice(0, 241);
+        }
+
+        if (reportSection === 'user_profile') {
+          const field = stack.length === 4
+            ? reportField
+            : stack.length === 5 && stack[4].type === 'array'
+              ? stack[4].key
+              : '';
+          if (Object.prototype.hasOwnProperty.call(
+              profileFields, field)) {
+            const previous = profileDetails[field] ?? '';
+            const separator = previous && !continuation
+              ? ', ' : '';
+            profileDetails[field] =
+              (previous + separator + printable).slice(0, 241);
+          }
+        }
+        if (stack.length === 4 &&
+            Object.prototype.hasOwnProperty.call(
+              reportColumns[reportSection] ?? {}, reportField)) {
+          const previous = continuation ? reportRow[reportField] ?? '' : '';
+          reportRow[reportField] = (previous + printable).slice(0, 241);
+        }
+        return;
+      }
       if (compact) compactScalar(continuation ? '' : scalarLabel, printable, stack.length, continuation);
       else text(printable, 10, stack.length, continuation);
     }
@@ -292,7 +830,7 @@ export async function renderExportPdf(chunks: AsyncIterable<string>, generatedAt
     for await (const token of tokens) {
       checkBudget();
       if (outputError) throw outputError;
-      if (compact && !skipped && token.name === 'keyValue' &&
+      if (compact && !tableReport && !skipped && token.name === 'keyValue' &&
           stack.length === 2 && stack[0].type === 'object' &&
           stack[1].type === 'object' && stack[1].key === 'sections' &&
           jsonOnlySections.has(token.value)) {
@@ -328,6 +866,13 @@ export async function renderExportPdf(chunks: AsyncIterable<string>, generatedAt
           beginValue(); stack.push({ type: token.name === 'startArray' ? 'array' : 'object', count: 0, key: containerKey }); break;
         }
         case 'endObject': case 'endArray': {
+          if (tableReport) {
+            if (stack.length === 4 &&
+                stack[2].type === 'array' &&
+                stack[3].type === 'object') reportRecord();
+            stack.pop();
+            break;
+          }
           if (compact) flushCompactRow();
           const item = stack.pop();
           if (item?.count === 0) text(item.type === 'array' ? 'No saved items (empty list)' : 'No saved fields (empty object)', 10, stack.length);
@@ -343,10 +888,11 @@ export async function renderExportPdf(chunks: AsyncIterable<string>, generatedAt
       // or very long fields. There is no record/page truncation or export cap.
       while (doc.readableLength > 65536 && !doc.destroyed) { checkBudget(); await yieldTurn(); }
     }
-    if (compact) flushCompactRow();
+    if (compact && !tableReport) flushCompactRow();
     await parsing;
     checkBudget();
     if (scalar || stack.length || skipped) throw new Error('Incomplete capture');
+    if (tableReport) renderReportSections();
     doc.end(); await writing;
     checkBudget();
     if (outputError) throw outputError;
