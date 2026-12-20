@@ -23,7 +23,14 @@ const questions = [
   },
   {
     question: "I am struggling. Who can I talk to?",
-    answer: "Call Samaritans free on 116 123, any time. In an emergency, call 999.",
+    answer: (
+      <>
+        Call Samaritans free on{" "}
+        <a href="tel:116123" className="font-semibold underline decoration-primary underline-offset-4 hover:text-primary">116 123</a>
+        , any time. In an emergency, call{" "}
+        <a href="tel:999" className="font-semibold underline decoration-primary underline-offset-4 hover:text-primary">999</a>.
+      </>
+    ),
   },
   {
     question: "Something is not working",

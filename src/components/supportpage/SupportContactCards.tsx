@@ -25,9 +25,9 @@ export default function SupportContactCards() {
 
         <article className="rounded-2xl border border-primary bg-primary p-5 text-primary-foreground shadow-[0_0_24px_hsl(var(--primary)/0.12)] sm:p-7">
           <p className="font-heading text-xs font-bold uppercase tracking-[0.25em]">Struggling right now?</p>
-          <h2 className="mt-4 font-heading text-3xl font-extrabold uppercase leading-none sm:text-4xl">Samaritans 116 123</h2>
+          <h2 className="mt-4 font-heading text-3xl font-extrabold uppercase leading-none sm:text-4xl">Samaritans <a href="tel:116123" className="underline underline-offset-4">116 123</a></h2>
           <p className="mt-4 text-[15px] leading-relaxed sm:text-base">
-            Free, any time. In an emergency, call 999.
+            Free, any time. In an emergency, call <a href="tel:999" className="font-semibold underline underline-offset-4">999</a>.
           </p>
         </article>
       </div>
