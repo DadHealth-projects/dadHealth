@@ -88,6 +88,82 @@ test('inbox API uses user JWT, strict inputs and private responses',async()=>{
  assert.equal(r.body.state,'available');assert.equal(r.headers['Cache-Control'],'private, no-store');assert.equal(calls.at(-2).global.headers.Authorization,'Bearer test');
  assert.equal(calls.at(-1)[1].p_action,'list');assert.equal('p_user_id' in calls.at(-1)[1],false);
 });
+test('retired calendar inbox entries remain listed but cannot open',async()=>{
+ const calls=[];
+ const event={
+  id:uuid,
+  type:'co_parent_event_added',
+  destination:{
+   version:'1',
+   type:'co_parent_event_added',
+   event_id:uuid
+  }
+ };
+ const api=load('src/app/api/notifications/inbox/route.ts',{
+  'next/server':{NextResponse:{json:(body,options={})=>({body,...options})}},
+  '@supabase/supabase-js':{createClient:(_u,_k,options)=>({
+   rpc:async(name,params)=>{
+    calls.push(params.p_action);
+    assert.equal(name,'notification_inbox');
+    assert.equal(options.global.headers.Authorization,'Bearer test');
+    assert.equal('p_user_id' in params,false);
+    return {data:params.p_action==='get'?{event}:{items:[event],unreadCount:1}};
+   },
+   from:table=>{
+    calls.push(table);
+    throw Error('Unexpected target lookup');
+   }
+  })}
+ });
+ const request=query=>new Request('https://local/inbox'+query,{
+  headers:{authorization:'Bearer test'}
+ });
+ const listed=await api.GET(request(''));
+ assert.equal(listed.body.state,'available');
+ assert.equal(listed.body.items[0].id,uuid);
+ assert.equal(listed.body.unreadCount,1);
+
+ const opened=await api.GET(request('?id='+uuid));
+ assert.equal(opened.status,404);
+ assert.equal(opened.body.error,'This update is no longer available.');
+ assert.equal(opened.headers['Cache-Control'],'private, no-store');
+ assert.deepEqual(calls,['list','get']);
+});
+
+test('community inbox destinations still require target access',async()=>{
+ const lookups=[];
+ let visible=true;
+ const api=load('src/app/api/notifications/inbox/route.ts',{
+  'next/server':{NextResponse:{json:(body,options={})=>({body,...options})}},
+  '@supabase/supabase-js':{createClient:()=>({
+   rpc:async()=>({data:{event:{
+    id:uuid,
+    destination:{version:'1',type:'community_reply',post_id:uuid}
+   }}}),
+   from:table=>({
+    select:()=>({
+     eq:(column,id)=>({
+      maybeSingle:async()=>{
+       lookups.push([table,column,id]);
+       return {data:visible?{id}:null,error:null};
+      }
+     })
+    })
+   })
+  })}
+ });
+ const request=()=>new Request('https://local/inbox?id='+uuid,{
+  headers:{authorization:'Bearer test'}
+ });
+ assert.equal((await api.GET(request())).body.state,'available');
+ visible=false;
+ assert.equal((await api.GET(request())).status,404);
+ assert.deepEqual(lookups,[
+  ['posts','id',uuid],
+  ['posts','id',uuid]
+ ]);
+});
+
 test('malformed source webhook inputs fail before database or persistence',async()=>{
  let databases=0;
  const api=load('src/app/api/notifications/events/route.ts',{'next/server':{NextResponse:{json:(body,options)=>({body,...options})}},
@@ -97,8 +173,11 @@ test('malformed source webhook inputs fail before database or persistence',async
  }assert.equal(databases,0);
 });
 test('dispatcher discovers disabled optional schedules, every anniversary, and attempted sessions independently of push',async()=>{
- const attempts=[],persisted=[];
- const admin={rpc:async n=>({data:n==='notification_inbox_started_at'?'2026-11-01T00:00:00Z':n==='notification_inbox_retry_sources'?[]:
+ const attempts=[],persisted=[],retried=[];
+ const admin={rpc:async n=>({data:n==='notification_inbox_started_at'?'2026-11-01T00:00:00Z':n==='notification_inbox_retry_sources'?[
+  {type:'co_parent_event_added',record_id:uuid},
+  {type:'community_reply',record_id:uuid}
+ ]:
   {allowed:true,timezone:'Europe/London',date:'2026-11-16',observedAt:'2026-11-16T08:00:00Z'}}),from(table){
   const q={op:'read',after:false,gt(){q.after=true;return q;},or(){q.after=true;return q;},select(){return q;},update(){q.op='update';return q;},eq(){return q;},gte(){return q;},lte(){return q;},order(){return q;},limit(){return q;},
   maybeSingle:async()=>({data:{id:uuid,title:'Challenge'}}),then(resolve){
@@ -112,7 +191,12 @@ test('dispatcher discovers disabled optional schedules, every anniversary, and a
   }};return q;
  }};
  const api=load('src/app/api/notifications/dispatch/route.ts',{
-  '@/lib/notifications/inbox':{...inbox,persistInbox:async(_a,u,k)=>persisted.push([u,k])},'../events/route':{},
+  '@/lib/notifications/inbox':{...inbox,persistInbox:async(_a,u,k)=>persisted.push([u,k])},'../events/route':{
+  POST:async request=>{
+   retried.push(await request.json());
+   return {ok:true};
+  }
+ },
   '@/lib/reports/weekly-report-dispatch':{dispatchWeeklyReports:async()=>({})},'@/lib/notifications/item03-policy':{dispatchItem03Notifications:async()=>({})},
   'next/server':{NextResponse:{json:(body,options)=>({body,...options})}},'@/utils/supabase/admin':{createAdminSupabaseClient:()=>admin},
   '@/lib/notifications/buildPayload':load('src/lib/notifications/buildPayload.ts'),
@@ -123,7 +207,9 @@ test('dispatcher discovers disabled optional schedules, every anniversary, and a
  const response=await api.GET(new Request('https://local/dispatch',{headers:{authorization:'Bearer local'}}));assert.equal(response.body.ok,true);
  assert.deepEqual(attempts.map(a=>a.type),['bedtime_story','workout_window','weekly_challenge','milestone_anniversary','milestone_anniversary']);
  assert.notEqual(attempts.at(-1).eventKey,attempts.at(-2).eventKey);assert.equal(persisted.length,1,'attempt marker cannot hide missing session event');
+ assert.deepEqual(retried.map(r=>r.type),['community_reply']);
  await api.GET(new Request('https://local/dispatch',{headers:{authorization:'Bearer local'}}));assert.equal(persisted.length,2,'source remains discoverable on later job');
+ assert.deepEqual(retried.map(r=>r.type),['community_reply','community_reply']);
 });
 
 // Opt in only to the existing network-isolated local container. Never production.
@@ -162,4 +248,34 @@ test('SQL: creation and mark-all really contend; post-cutoff entry stays unread;
   assert.equal(db(`select count(*) from notification_inbox_events where user_id='${owner}';`),'1');
   assert.match(await writer.send(create.replace("'race'","'rollback'")),/^[0-9a-f-]{36}$/);
  }finally{holder.close();writer.close();db(`delete from auth.users where id='${owner}';`);}
+});
+
+test('retired calendar webhook skips delivery without database access',async()=>{
+ let databases=0;
+ const api=load('src/app/api/notifications/events/route.ts',{
+  'next/server':{NextResponse:{json:(body,options)=>({body,...options})}},
+  '@/lib/notifications/delivery':{},
+  '@/utils/supabase/admin':{
+   createAdminSupabaseClient:()=>{
+    databases++;
+    throw Error('Unexpected database access');
+   }
+  }
+ },{NOTIFICATION_WEBHOOK_SECRET:'local'});
+
+ const request=secret=>new Request('https://local/events',{
+  method:'POST',
+  headers:{authorization:'Bearer '+secret},
+  body:JSON.stringify({
+   type:'co_parent_event_added',
+   record_id:uuid
+  })
+ });
+
+ assert.equal((await api.POST(request('wrong'))).status,401);
+ const result=await api.POST(request('local'));
+ assert.equal(result.body.ok,true);
+ assert.equal(result.body.sent,0);
+ assert.equal(result.body.skipped,1);
+ assert.equal(databases,0);
 });

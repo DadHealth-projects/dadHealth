@@ -147,6 +147,7 @@ export async function GET(request: Request) {
     const retrySources=await admin.rpc('notification_inbox_retry_sources');
     if(retrySources.error) presentDadResult.errors++;
     for(const source of retrySources.data ?? []) {
+      if (source.type === 'co_parent_event_added') continue;
       const response=await handleSourceEvent(new Request('http://internal.invalid/api/notifications/events',{
         method:'POST',headers:{authorization:'Bearer '+(process.env.NOTIFICATION_WEBHOOK_SECRET?.trim() ?? ''),'content-type':'application/json'},body:JSON.stringify(source)}));
       if(!response.ok) presentDadResult.errors++;

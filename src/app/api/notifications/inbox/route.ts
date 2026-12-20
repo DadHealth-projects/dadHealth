@@ -44,7 +44,12 @@ async function handle(request: Request) {
         targets.push(['posts',destination.post_id]);
         if(destination.comment_id) targets.push(['comments',destination.comment_id]);
       }
-      if(destination.type==='co_parent_event_added') targets.push(['co_parenting_events',destination.event_id]);
+      if(destination.type==='co_parent_event_added') {
+        return NextResponse.json(
+          {error:'This update is no longer available.'},
+          {status:404,headers}
+        );
+      }
       for(const [table,target] of targets){
         if(!uuid(target)) return NextResponse.json({error:'This update is no longer available.'},{status:404,headers});
         const found=await client.from(table).select('id').eq('id',target).maybeSingle();

@@ -127,7 +127,7 @@ test("event-driven notifications use per-record claim identities", async () => {
   assert.match(delivery, /p_event_key: args\.eventKey\?\.trim\(\) \|\| "scheduled"/);
   assert.match(delivery, /idempotencyKey: claimId/);
   assert.match(events, /type: "community_reply",\s*eventKey: comment\.id/);
-  assert.match(events, /type: "co_parent_event_added",\s*eventKey: event\.id/);
+  assert.doesNotMatch(events, /type: "co_parent_event_added",\s*eventKey: event\.id/);
   assert.match(dispatch, /type: "present_dad_mode_complete",[\s\S]*eventKey: session\.id/);
 
   for (const scenario of [
@@ -150,13 +150,21 @@ test("temporary notification skip diagnostics are removed", async () => {
   assert.equal(events.includes("rate_limit_unknown"), false);
 });
 
-test("Present Dad completion is enforced against the server-owned ends_at", async () => {
-  const schema = await source("supabase/schema.sql");
+test("Present Dad uses server-owned timing, actual elapsed duration and full-session notifications", async () => {
+  const timing = await source("supabase/migrations/20260928150000_change08_present_dad_and_circle_descriptions.sql");
   const dispatch = await source("src/app/api/notifications/dispatch/route.ts");
 
-  assert.match(schema, /new\.ends_at := new\.started_at \+ interval '60 minutes'/);
-  assert.match(schema, /statement_timestamp\(\) < old\.ends_at/);
+  assert.match(timing, /new\.started_at := statement_timestamp\(\)/);
+  assert.match(timing, /new\.ends_at := new\.started_at \+ interval '60 minutes'/);
+  assert.match(timing, /new\.ends_at is distinct from old\.ends_at/);
+  assert.match(timing, /ended_at := statement_timestamp\(\)/);
+  assert.match(timing, /elapsed_seconds := greatest\(0, least\(3600, floor\(extract\(epoch from \(ended_at - old\.started_at\)\)\)::integer\)\)/);
+  assert.match(timing, /new\.completed_duration_seconds := elapsed_seconds/);
+  assert.match(timing, /public\.present_dad_session_counts_toward_score\(elapsed_seconds\)/);
+  assert.match(timing, /Finished Present Dad session results cannot be changed/);
+
   assert.match(dispatch, /\.eq\("status", "active"\)[\s\S]*\.lte\("ends_at", nowIso\)/);
+  assert.match(dispatch, /\.gte\('completed_duration_seconds', 3600\)/);
 });
 
 test("Weekly Challenge notification is skipped when no active challenge exists", async () => {

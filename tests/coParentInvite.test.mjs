@@ -24,143 +24,53 @@ function load(path, globals = {}) {
   return module.exports;
 }
 
-function setup(options = {}) {
-  const calls = { emails: 0, logs: [] };
+const endpoints = [
+  'invite',
+  'accept',
+  'invite/preview',
+];
 
-  const mail = load('src/lib/email/resend.ts', {
-    process: {
-      env: {
-        RESEND_API_KEY: options.missingKey
-          ? undefined : 'synthetic-key',
-      },
-    },
-    fetch: async () => {
-      calls.emails++;
-      return options.providerFailure
-        ? new Response('{}', { status: 503 })
-        : Response.json({ id: 'synthetic-email' });
-    },
-  });
+for (const endpoint of endpoints) {
+  test(`retired calendar ${endpoint} returns 410 without external dependencies`, async () => {
+    const imports = [];
 
-  const safe = load('src/lib/safeError.ts');
-
-  const db = {
-    auth: {
-      getUser: async () => ({
-        data: {
-          user: {
-            id: 'synthetic-user',
-            email: 'dad@example.invalid',
-          },
+    const route = load(
+      `src/app/api/co-parenting/${endpoint}/route.ts`,
+      {
+        require(name) {
+          imports.push(name);
+          assert.equal(name, 'next/server');
+          return {
+            NextResponse: {
+              json: Response.json.bind(Response),
+            },
+          };
         },
-      }),
-    },
-    from: () => ({
-      select: () => ({
-        eq: () => ({
-          limit: () => ({
-            maybeSingle: async () => ({
-              data: { id: 'synthetic-schedule' },
-              error: null,
-            }),
-          }),
-        }),
-      }),
-    }),
-  };
+      }
+    );
 
-  const dependencies = {
-    'next/server': {
-      NextResponse: { json: Response.json.bind(Response) },
-    },
-    '@/utils/supabase/server': {
-      createServerSupabaseClient: async () => db,
-    },
-    '@/utils/supabase/admin': {
-      createAdminSupabaseClient: () => db,
-    },
-    '@/lib/coParenting/inviteToken': {
-      signInviteToken: () => 'synthetic-token',
-    },
-    '@/lib/email/resend': mail,
-    '@/lib/site-url': {
-      getSiteUrl: () => 'https://example.invalid',
-    },
-    '@/lib/safeError': safe,
-  };
-
-  const route = load(
-    'src/app/api/co-parenting/invite/route.ts',
-    {
-      require(name) {
-        assert.ok(Object.hasOwn(dependencies, name));
-        return dependencies[name];
-      },
-      console: {
-        error: (...args) => calls.logs.push(args),
-      },
-    }
-  );
-
-  return {
-    calls,
-    execute: (email = 'parent@example.invalid') =>
-      route.POST(new Request(
-        'https://example.invalid/api/co-parenting/invite',
+    for (const body of [
+      '{}',
+      '{"email":"parent@example.invalid"}',
+      '{"token":"legacy-token"}',
+      'invalid-json',
+    ]) {
+      const response = await route.POST(new Request(
+        `https://example.invalid/api/co-parenting/${endpoint}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email }),
+          body,
         }
-      )),
-  };
+      ));
+
+      assert.equal(response.status, 410);
+      assert.equal(response.headers.get('Cache-Control'), 'no-store');
+      assert.deepEqual(await response.json(), {
+        error: 'The shared calendar is no longer available in Dad Health.',
+      });
+    }
+
+    assert.deepEqual(imports, ['next/server']);
+  });
 }
-
-test('missing mail configuration returns generic 502', async () => {
-  const { calls, execute } = setup({ missingKey: true });
-  const response = await execute();
-
-  assert.equal(response.status, 502);
-  assert.deepEqual(await response.json(), {
-    error: 'We could not send that invite.',
-  });
-  assert.equal(calls.emails, 0);
-  assert.ok(calls.logs.length > 0);
-});
-
-test('provider failure returns generic 502', async () => {
-  const { calls, execute } = setup({ providerFailure: true });
-  const response = await execute();
-
-  assert.equal(response.status, 502);
-  assert.deepEqual(await response.json(), {
-    error: 'We could not send that invite.',
-  });
-  assert.equal(calls.emails, 1);
-  assert.ok(calls.logs.length > 0);
-});
-
-test('successful invite retains existing response', async () => {
-  const { calls, execute } = setup();
-  const response = await execute();
-
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true });
-  assert.equal(calls.emails, 1);
-});
-
-test('invalid email is rejected without sending', async () => {
-  const { calls, execute } = setup();
-  const response = await execute('invalid-email');
-
-  assert.equal(response.status, 400);
-  assert.equal(calls.emails, 0);
-});
-
-test('self invite is rejected without sending', async () => {
-  const { calls, execute } = setup();
-  const response = await execute('dad@example.invalid');
-
-  assert.equal(response.status, 400);
-  assert.equal(calls.emails, 0);
-});

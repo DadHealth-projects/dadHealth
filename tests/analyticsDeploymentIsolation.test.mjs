@@ -13,9 +13,23 @@ function files(directory) {
 test('remote export is opt-in and durable selection cannot be downgraded by a rollout change', () => {
   const active = read('src/lib/privacy/export.ts');
   assert.match(active, /!o.handoff_at && \(o.checkpoint\?\.remoteAnalyticsExport === 1 \|\| process.env.ANALYTICS_REMOTE_EXPORT_ENABLED === 'true'\)/);
-  assert.ok(active.indexOf("rpc('capture_account_export'") < active.indexOf("rpc('read_account_export_chunk'"));
-  assert.match(active, /if \(!await captureRemoteAnalytics\(admin, o\)\) return/);
-  assert.match(active, /authorize_account_export_send/);
+  const stages = [
+    "rpc('capture_account_export'",
+    'remoteAnalyticsExport: 1',
+    'await checkpoint(admin, o, { checkpoint: o.checkpoint })',
+    'if (!await captureRemoteAnalytics(admin, o, undefined, undefined, { deadline: deadline - 5_000 })) return',
+    "rpc('read_account_export_chunk'",
+    "rpc('authorize_account_export_send'",
+    'await sendEmail(',
+    "rpc('record_privacy_email_result'",
+  ];
+  let previous = -1;
+  for (const stage of stages) {
+    const position = active.indexOf(stage);
+    assert.notEqual(position, -1, `Missing export stage: ${stage}`);
+    assert.ok(position > previous, `Out-of-order export stage: ${stage}`);
+    previous = position;
+  }
   assert.match(active, /delivery_reconciliation_required/);
 });
 

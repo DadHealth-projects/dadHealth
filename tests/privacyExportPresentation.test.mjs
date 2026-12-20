@@ -103,6 +103,9 @@ test('legacy link routes exclusively to download UI; account-management page rem
  }
  assert.equal((await page({searchParams:Promise.resolve({})})).type,'AccountManagement');
  assert.equal((await page({searchParams:Promise.resolve({download:'invalid'})})).type,'main');
+ for(const format of ['zip', '', ['pdf', 'json']]){
+  assert.equal((await page({searchParams:Promise.resolve({download:id,format})})).type,'main');
+ }
 });
 test('download-only page starts signed-in legacy link once and retains format through sign-in',()=>{
  const applied=[];let session={user:null,loading:false},started={current:false};

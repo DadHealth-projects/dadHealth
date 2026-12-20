@@ -1,99 +1,33 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
-import CoParentInviteAccept from "@/components/CoParentInviteAccept";
-import CoParenting from "@/components/CoParenting";
 import HomepageFooter from "@/components/homepage/HomepageFooter";
 import HomepageHeader from "@/components/homepage/HomepageHeader";
-
-type InvitePreview = {
-  inviterDisplayName?: string | null;
-  error?: string;
-};
 
 export default function BondPageContent() {
   const searchParams = useSearchParams();
   const section = searchParams.get("section");
-  const token = searchParams.get("token");
   const isCoParenting = section === "coparenting";
-  const isInvite = isCoParenting && Boolean(token);
-  const [preview, setPreview] = useState<InvitePreview | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(isInvite);
-
-  useEffect(() => {
-    if (!isInvite || !token) return;
-
-    const controller = new AbortController();
-    setPreviewLoading(true);
-
-    void fetch("/api/co-parenting/invite/preview", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token }),
-      signal: controller.signal,
-    })
-      .then(async (response) => {
-        const data = (await response.json().catch(() => ({}))) as InvitePreview;
-        setPreview(
-          response.ok
-            ? data
-            : { error: data.error || "This invite link is invalid or has expired" }
-        );
-      })
-      .catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
-        setPreview({ error: "Unable to check this invite. Please try again." });
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setPreviewLoading(false);
-      });
-
-    return () => controller.abort();
-  }, [isInvite, token]);
 
   let content: ReactNode;
 
-  if (isInvite && token) {
-    if (previewLoading) {
-      content = (
-        <section className="mx-auto w-full max-w-3xl px-5 py-16 sm:px-6 lg:py-20">
-          <p className="text-sm text-muted-foreground">Checking invitation...</p>
-        </section>
-      );
-    } else if (preview?.error) {
-      content = (
-        <section className="mx-auto w-full max-w-3xl px-5 py-16 sm:px-6 lg:py-20">
-          <h1 className="font-heading text-4xl font-extrabold uppercase leading-none sm:text-5xl">
-            Invitation unavailable
-          </h1>
-          <p className="mt-5 text-muted-foreground">{preview.error}</p>
-          <Link
-            href="/bond?section=coparenting"
-            className="mt-8 inline-flex min-h-11 items-center bg-primary px-5 font-heading text-sm font-extrabold uppercase tracking-wider text-primary-foreground"
-          >
-            Open shared calendar
-          </Link>
-        </section>
-      );
-    } else {
-      content = (
-        <CoParentInviteAccept token={token} invitedByName={preview?.inviterDisplayName} />
-      );
-    }
-  } else if (isCoParenting) {
+  if (isCoParenting) {
     content = (
-      <section className="mx-auto w-full max-w-7xl px-5 py-12 sm:px-6 lg:px-8 lg:py-16">
-        <div className="mb-8 max-w-4xl">
-          <h1 className="font-heading text-4xl font-extrabold uppercase leading-none sm:text-5xl">
-            Shared parenting calendar
-          </h1>
-          <p className="mt-4 text-muted-foreground">
-            View shared parenting dates, handovers and upcoming events.
-          </p>
-        </div>
-        <CoParenting />
+      <section className="mx-auto w-full max-w-3xl px-5 py-16 sm:px-6 lg:py-20">
+        <h1 className="font-heading text-4xl font-extrabold uppercase leading-none sm:text-5xl">
+          Shared calendar unavailable
+        </h1>
+        <p className="mt-5 text-muted-foreground">
+          The shared calendar is no longer available in Dad Health.
+        </p>
+        <Link
+          href="/bond"
+          className="mt-8 inline-flex min-h-11 items-center bg-primary px-5 font-heading text-sm font-extrabold uppercase tracking-wider text-primary-foreground"
+        >
+          Back to Bond
+        </Link>
       </section>
     );
   } else {
@@ -115,12 +49,6 @@ export default function BondPageContent() {
               className="inline-flex min-h-11 items-center bg-primary px-5 font-heading text-sm font-extrabold uppercase tracking-wider text-primary-foreground"
             >
               Get the app
-            </Link>
-            <Link
-              href="/bond?section=coparenting"
-              className="inline-flex min-h-11 items-center border border-border px-5 font-heading text-sm font-extrabold uppercase tracking-wider text-foreground"
-            >
-              Shared calendar
             </Link>
           </div>
         </div>

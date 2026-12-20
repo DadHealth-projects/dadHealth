@@ -248,40 +248,6 @@ async function communityLike(
     : { sent: 0, skipped: 1 };
 }
 
-async function coParentEvent(body: Extract<EventBody, { type: "co_parent_event_added" }>) {
-  const admin = createAdminSupabaseClient();
-  const eventResult = await admin.from("co_parenting_events").select("id,schedule_id,event_date,event_type,created_at,notification_actor_user_id").eq("id", body.record_id).maybeSingle();
-  if (eventResult.error) throw eventResult.error;
-  const event = eventResult.data;
-  if (!event || !await beganAfterActivation(admin, event.created_at)) return { sent: 0, skipped: 1 };
-  const scheduleResult = await admin.from("co_parenting_schedules").select("user_id,co_parent_user_id").eq("id", event.schedule_id).maybeSingle();
-  if (scheduleResult.error) throw scheduleResult.error;
-  const schedule = scheduleResult.data;
-  if (!schedule) return { sent: 0, skipped: 1 };
-
-  const recipients = [schedule.user_id, schedule.co_parent_user_id].filter((id): id is string => Boolean(id && id !== event.notification_actor_user_id));
-  let sent = 0;
-  let skipped = 0;
-  for (const userId of recipients) {
-    const result = await sendIfAllowed({
-      admin,
-      userId,
-      type: "co_parent_event_added",
-      eventKey: event.id,
-      payload: {
-        type: "co_parent_event_added",
-        heading: "Co-parent event added",
-        content: "A new event was added to your shared calendar.",
-        link: "/bond",
-        data: { event_id: event.id, schedule_id: event.schedule_id, event_date: event.event_date },
-      },
-    });
-    if (result === "sent") sent++;
-    else skipped++;
-  }
-  return { sent, skipped };
-}
-
 export async function POST(request: Request) {
   if (!isAuthorized(request)) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   let body: EventBody;
@@ -295,7 +261,7 @@ export async function POST(request: Request) {
   try {
     console.info('[notifications/events] Event received', {type:body.type});
     const result = body.type === 'community_reply' ? await communityReply(body)
-      : body.type === 'community_like' ? await communityLike(body) : await coParentEvent(body);
+      : body.type === 'community_like' ? await communityLike(body) : { sent: 0, skipped: 1 };
     console.info('[notifications/events] Event processed', {type:body.type,...result});
     return NextResponse.json({ok:true,...result});
   } catch {

@@ -7,9 +7,10 @@ export default async function PrivacyConfirmationPage({ searchParams }: {
 }) {
   const query = await searchParams;
   if (query.download === undefined) return <PrivacyRequestConfirmation />;
-  if (!isId(query.download) || (query.format !== undefined && query.format !== 'pdf' && query.format !== 'json')) {
+  const { format = 'pdf' } = query;
+  if (!isId(query.download) || (format !== 'pdf' && format !== 'json')) {
     return <main className="mx-auto max-w-md px-6 py-12"><h1 className="text-2xl font-bold">Download unavailable</h1><p>This download link is invalid.</p></main>;
   }
-  return <PrivacyExportDownload id={query.download} format={query.format ?? 'pdf'}
+  return <PrivacyExportDownload id={query.download} format={format}
     autoStart={query.signin !== '1' && query.unavailable !== '1'} unavailable={query.unavailable === '1'} />;
 }
