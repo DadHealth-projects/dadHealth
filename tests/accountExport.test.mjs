@@ -28,13 +28,20 @@ test('encoded message budget switches large data to private link',()=>{assert.eq
 test('failed or missing captured section container is never sent as empty export',async()=>{const {h,api,admin,op}=harness();h.payload={formatVersion:1,generatedAt:'2026-11-18T10:00:00Z'};await assert.rejects(api.processExport(admin,op));assert.equal(h.sent.length,0);});
 test('email authorization denial sends nothing',async()=>{const {h,api,admin,op}=harness();h.authorize=null;await api.processExport(admin,op);assert.equal(h.sent.length,0);});
 test('export uses rechecked address and stable provider idempotency key',async()=>{const {h,api,admin,op}=harness();await api.processExport(admin,op);assert.equal(h.sent[0].to,'verified@example.invalid');assert.equal(h.sent[0].idempotencyKey,'privacy-export/fixture-id');assert.deepEqual(h.calls,['capture_account_export','read_account_export_chunk','checkpoint','authorize_account_export_send','record_privacy_email_result']);});
-test('large email contains authenticated URL and exact expiry',async()=>{const {h,api,admin,op}=harness();h.payload.sections.large='x'.repeat(5_000_000);await api.processExport(admin,op);assert.equal(h.sent[0].attachments,undefined);assert.match(h.sent[0].html,/api\/account\/exports\/fixture-id\/download\?format=pdf/);assert.match(h.sent[0].html,/api\/account\/exports\/fixture-id\/download\?format=json/);assert.ok(!h.sent[0].html.includes('/privacy-request/confirm'));assert.match(h.sent[0].html,/2026-11-19T10:00:00.000Z/);});
+test('large new export never sends download links',async()=>{
+ const {h,api,admin,op}=harness();
+ h.payload.sections.large='x'.repeat(5_000_000);
+ await assert.rejects(api.processExport(admin,op),
+  e=>e.code==='export_attachment_budget_exceeded');
+ assert.equal(h.sent.length,0);
+ assert.ok(!h.calls.includes('authorize_account_export_send'));
+});
 test('uncertain send beyond provider idempotency window never resends',async()=>{const {h,api,admin,op}=harness();op.handoff_at='2000-01-01T00:00:00Z';await assert.rejects(api.processExport(admin,op),e=>e.code==='delivery_reconciliation_required');assert.equal(h.sent.length,0);});
 test('failed persistence after send is not claimed successful',async()=>{const {h,api,admin,op}=harness();h.record=false;await assert.rejects(api.processExport(admin,op),e=>e.code==='delivery_record_failed');});
 
 test('fresh export emails real PDF and unchanged JSON; retries retain exact bytes and saved presentation',async()=>{
  const {h,api,admin,op}=harness();await api.processExport(admin,op);
- const first=h.sent[0];assert.equal(h.presentation.version,3);
+ const first=h.sent[0];assert.equal(h.presentation.version,4);
  assert.deepEqual(Array.from(first.attachments,a=>a.filename),['dad-health-my-data.pdf','dad-health-data.json']);
  assert.equal(Buffer.from(first.attachments[0].content,'base64').subarray(0,5).toString(),'%PDF-');
  assert.deepEqual(JSON.parse(Buffer.from(first.attachments[1].content,'base64').toString()),h.payload);
@@ -63,7 +70,7 @@ test('combined MIME budget counts both base64 parts and envelope, not individual
  const a={filename:'dad-health-my-data.pdf',content:'x'.repeat(2_500_000)};
  assert.equal(catalogue.exportAttachmentsFit([a]),true);assert.equal(catalogue.exportAttachmentsFit([a,a]),false);
 });
-test('high-glyph real PDF uses the combined encoded size to choose attachments or links',async()=>{
+test('high-glyph export respects combined attachment budget',async()=>{
  const {h,api,admin,op}=harness();
  h.payload.sections.journal_entries[0].content=Array.from({length:20992},(_,i)=>String.fromCodePoint(0x4e00+i)).join('');
  const rendered=await pdf.renderExportPdf((async function*(){yield JSON.stringify(h.payload);})(),h.payload.generatedAt);
@@ -72,16 +79,29 @@ test('high-glyph real PDF uses the combined encoded size to choose attachments o
   {filename:'dad-health-my-data.pdf',base64Length:Math.ceil(rendered.bytes/3)*4},
   {filename:a.filename,base64Length:a.content.length}
  ]));}finally{await rendered.dispose();}
- await api.processExport(admin,op,Date.now()+180_000);
- assert.equal(h.presentation.mode,fits?'attachments':'link');
- if(fits){assert.equal(h.sent[0].attachments.length,2);assert.equal(catalogue.exportAttachmentsFit(h.sent[0].attachments),true);}
- else {assert.equal(h.sent[0].attachments,undefined);assert.match(h.sent[0].html,/Download your PDF or structured JSON copy/);assert.match(h.sent[0].html,/2026-11-19T10:00:00.000Z/);}
+ if(fits){
+  await api.processExport(admin,op,Date.now()+180_000);
+  assert.equal(h.presentation.mode,'attachments');
+  assert.equal(h.sent[0].attachments.length,2);
+  assert.equal(catalogue.exportAttachmentsFit(h.sent[0].attachments),true);
+ }else{
+  await assert.rejects(api.processExport(admin,op,Date.now()+180_000),
+   e=>e.code==='export_attachment_budget_exceeded');
+  assert.equal(h.sent.length,0);
+  assert.ok(!h.calls.includes('authorize_account_export_send'));
+ }
 });
-test('persisted link presentation stays identical across origin changes and skips artifact materialization',async()=>{
- const {h,api,admin,op}=harness();h.payload.sections.large='x'.repeat(5_000_000);
- await api.processExport(admin,op);const html=h.sent[0].html;
- op.handoff_at=new Date().toISOString();await api.processExport(admin,op);
- assert.equal(h.sent[1].html,html);assert.equal(h.sent[1].attachments,undefined);assert.equal(h.presentation.mode,'link');
+test('persisted historical link presentation stays identical and skips artifact materialization',async()=>{
+ const {h,api,admin,op}=harness();
+ const html='<p>Previously saved export email</p>';
+ op.checkpoint.exportPresentation={version:2,mode:'link',html,hashes:[]};
+ op.handoff_at=new Date().toISOString();
+ admin.from=()=>{throw Error('saved link must not fetch artifact');};
+ await api.processExport(admin,op);
+ assert.equal(h.sent.length,1);
+ assert.equal(h.sent[0].html,html);
+ assert.equal(h.sent[0].attachments,undefined);
+ assert.equal(op.checkpoint.exportPresentation.mode,'link');
 });
 test('changed PDF presentation fails closed before retry authorization',async()=>{
  const {h,api,admin,op}=harness();await api.processExport(admin,op);op.handoff_at=new Date().toISOString();
@@ -97,7 +117,7 @@ test('real PDF preserves multilingual values, nested data, nulls and long journa
  value.sections.photoManifest=[{path:'owner/photo.jpg',created_at:null}];
  value.sections.unknown_section=[{custom_field:'All sections retained'}];
  const source=JSON.stringify(value);
- const generated=await pdf.renderExportPdf((async function*(){for(let i=0;i<source.length;i+=127)yield source.slice(i,i+127);})(),value.generatedAt);
+ const generated=await pdf.renderExportPdf((async function*(){for(let i=0;i<source.length;i+=127)yield source.slice(i,i+127);})(),value.generatedAt,undefined,undefined,3);
  try {
   assert.ok(generated.pages>=3);assert.ok(generated.bytes>1000);
   const parsed=await getDocument({data:new Uint8Array(await readFile(generated.path)),useSystemFonts:false}).promise;
@@ -190,7 +210,7 @@ test('4000 analytics events stay in exact JSON but never fill the readable PDF',
  value.sections.sleep_logs=[{hours:7.5,quality:null}];
  value.sections.journal_entries[0].details={optionalAnalytics:'NESTED_JOURNAL_VALUE_MUST_REMAIN'};
  const source=JSON.stringify(value),chunks=()=> (async function*(){for(let i=0;i<source.length;i+=127)yield source.slice(i,i+127);})();
- const compact=await pdf.renderExportPdf(chunks(),value.generatedAt);
+ const compact=await pdf.renderExportPdf(chunks(),value.generatedAt,undefined,undefined,3);
  try {
    console.log('Readable PDF pages for 4000 raw analytics records:',compact.pages);
    assert.ok(compact.pages<=4,'raw telemetry must not add pages to the readable PDF');
@@ -228,7 +248,7 @@ test('large PDF consumes incremental capture under a bounded heap without collec
   }
   yield 'FINAL LARGE JOURNAL LINE"}]}}';
  }
- const result=await renderExportPdf(chunks(),'2026-11-18T10:00:00Z');
+ const result=await renderExportPdf(chunks(),'2026-11-18T10:00:00Z',undefined,undefined,3);
  try {console.log(JSON.stringify({inputBytes:bytes,peakHeap,pages:result.pages,outputBytes:result.bytes}));}
  finally{await result.dispose();}`;
  const result=JSON.parse(execFileSync(process.execPath,['--max-old-space-size=128','--input-type=module','-e',script],{encoding:'utf8',timeout:180000}));
@@ -278,7 +298,9 @@ if (process.env.ITEM05_LOCAL_DB === 'dadhealth-item05-acceptance') {
 
 test('large worker export never materializes artifact or base64 payload',async()=>{
  const {api,admin,op,h}=harness();h.payload.sections.large='x'.repeat(16000000);admin.from=()=>{throw Error('large payload must not be fetched');};
- await api.processExport(admin,op);assert.equal(h.sent.length,1);assert.equal(h.sent[0].attachments,undefined);
+ await assert.rejects(api.processExport(admin,op),e=>e.code==='export_attachment_budget_exceeded');
+ assert.equal(h.sent.length,0);
+ assert.ok(!h.calls.includes('authorize_account_export_send'));
 });
 
 // Email assertions use the real presentation helper; transport remains isolated.
@@ -296,4 +318,221 @@ test('export emails use branded inline tables, escaped authenticated links and e
   await writeFile(process.env.PDF_VISUAL_OUTPUT+'/email-link.html',html);
   await writeFile(process.env.PDF_VISUAL_OUTPUT+'/email-attached.html',attached);
  }
+});
+
+test('v4 readable export retains weight history and excludes technical identifiers',async()=>{
+ const value=payload();
+ value.sections.weight_logs=Array.from({length:30},(_,i)=>({
+  id:'PRIVATE_INTERNAL_ID_'+i,
+  logged_at:new Date(Date.UTC(2026,10,i+1,12)).toISOString(),
+  weight_kg:60+i/10,
+  source:'manual',
+  native_record_id:'PRIVATE_NATIVE_ID_'+i
+ }));
+ value.sections.optionalAnalytics=Array.from({length:4000},()=>({
+  event:'PRIVATE_TELEMETRY_EVENT'
+ }));
+
+ const generated=await pdf.renderExportPdf(
+  (async function*(){yield JSON.stringify(value);})(),
+  value.generatedAt
+ );
+
+ try {
+  assert.ok(generated.pages>=1 && generated.pages<=20);
+  const parsed=await getDocument({
+   data:new Uint8Array(await readFile(generated.path)),
+   useSystemFonts:false
+  }).promise;
+
+  try {
+   let body='';
+   assert.equal(parsed.numPages,generated.pages);
+   for(let i=1;i<=parsed.numPages;i++){
+    const page=await parsed.getPage(i);
+    const content=await page.getTextContent();
+    body+=content.items.map(item=>item.str??'').join(' ')+' ';
+   }
+   assert.match(body,/Weight history/i);
+   assert.match(body,/Weight \(kg\)/);
+   for(let i=0;i<30;i++){
+    const expected=String(60+i/10);
+    assert.ok(body.split(/\s+/).includes(expected),
+      'Missing weight: '+expected);
+   }
+   assert.doesNotMatch(body,/PRIVATE_INTERNAL_ID_|PRIVATE_NATIVE_ID_|PRIVATE_TELEMETRY_EVENT/);
+  } finally {await parsed.destroy();}
+
+  const attachment=catalogue.exportAttachment(value);
+  assert.ok(attachment);
+  assert.deepEqual(
+   JSON.parse(Buffer.from(attachment.content,'base64').toString()),
+   value
+  );
+ } finally {await generated.dispose();}
+});
+
+test('v4 large readable report never exceeds 20 actual PDF pages',async()=>{
+ const value=payload();
+ value.sections.body_metrics=Array.from({length:2500},(_,i)=>({
+  recorded_at:'2026-11-18T10:00:00Z',
+  metric_type:'steps',
+  value:1000+i,
+  source:'health_connect'
+ }));
+
+ const generated=await pdf.renderExportPdf(
+  (async function*(){yield JSON.stringify(value);})(),
+  value.generatedAt
+ );
+
+ try {
+  const parsed=await getDocument({
+   data:new Uint8Array(await readFile(generated.path)),
+   useSystemFonts:false
+  }).promise;
+
+  try {
+   assert.ok(parsed.numPages>=1 && parsed.numPages<=20);
+   assert.equal(parsed.numPages,generated.pages);
+
+   let body='';
+   for(let i=1;i<=parsed.numPages;i++){
+    const page=await parsed.getPage(i);
+    const content=await page.getTextContent();
+    body+=content.items.map(item=>item.str??'').join(' ')+' ';
+   }
+
+   assert.match(body,/complete JSON copy/i);
+   assert.match(body,/1000/);
+   assert.ok(body.includes('Page '+parsed.numPages));
+   assert.match(body,/of 2500 saved records/);
+  } finally {await parsed.destroy();}
+ } finally {await generated.dispose();}
+});
+
+test('v4 large health history cannot crowd out other account sections',async()=>{
+ const value=payload();
+
+ value.sections={
+  body_metrics:Array.from({length:2500},(_,i)=>({
+   recorded_at:'2026-11-18T10:00:00Z',
+   metric_type:'steps',
+   value:5000+i,
+   source:'apple_health'
+  })),
+  sleep_logs:Array.from({length:94},()=>({
+   date:'2026-11-18',
+   hours:7.5,
+   source:'manual'
+  })),
+  weight_logs:Array.from({length:30},(_,i)=>({
+   logged_at:'2026-11-18T10:00:00Z',
+   weight_kg:60+i/10,
+   source:'manual'
+  })),
+  user_profile:[{
+   display_name:'Sample Dad',
+   goals:['Better sleep','Family time'],
+   kids_ages:[5,8]
+  }],
+  mind_plans:[{
+   started_on:'2026-11-18',
+   actions:[
+    {id:'PRIVATE-ACTION-ID',title:'Mindful breathing'},
+    {title:'Daily reflection'}
+   ]
+  }],
+  weekly_report_snapshots:[{
+   reporting_week_start:'2026-11-16',
+   payload:{
+    pillars:{
+     mind:{score:{state:'available',value:71}},
+     body:{score:{state:'available',value:82}},
+     bond:{score:{state:'available',value:93}}
+    }
+   }
+  }],
+  journal_entries:[{content:'Family journal reflection'}],
+  mood_logs:[{mood_value:4}],
+  bond_logs:[{activity_type:'Family walk',minutes:30}],
+  milestones:[{text:'First family holiday'}],
+  dad_dates:[{name:'Museum visit'}],
+  meal_plans:[{
+   name:'Vegetable pasta',
+   plan:[{
+    day:'Monday',
+    meals:{breakfast:{name:'Banana porridge'}}
+   }]
+  }],
+  workouts:[{
+   title:'Morning strength workout',
+   exercises:[{name:'Goblet squat'},{name:'Push ups'}]
+  }],
+  imported_workouts:[{activity_type:'Cycling'}],
+  posts:[{content:'Community discussion'}],
+  comments:[{content:'Community reply'}],
+  user_streaks:[{streak_count:12}],
+  subscription_entitlements:[{plan:'Pro',status:'active'}],
+  user_integrations:[{provider:'health_connect'}],
+  weight_preferences:[{weight_unit:'kg'}],
+  notification_preferences:[{notification_type:'daily_check_in',enabled:true}],
+  billingAnalyticsChoice:[{granted:false}]
+ };
+
+ const generated=await pdf.renderExportPdf(
+  (async function*(){yield JSON.stringify(value);})(),
+  value.generatedAt
+ );
+
+ try {
+  const parsed=await getDocument({
+   data:new Uint8Array(await readFile(generated.path)),
+   useSystemFonts:false
+  }).promise;
+
+  try {
+   assert.ok(parsed.numPages>=1 && parsed.numPages<=20);
+   assert.equal(parsed.numPages,generated.pages);
+
+   let body='';
+   for(let i=1;i<=parsed.numPages;i++){
+    const page=await parsed.getPage(i);
+    const content=await page.getTextContent();
+    body+=content.items.map(item=>item.str??'').join(' ')+' ';
+   }
+
+   for(const expected of [
+    'Sample Dad',
+    'Better sleep',
+    'Family time',
+    'Mindful breathing',
+    'Daily reflection',
+    'Goblet squat',
+    'Push ups',
+    'Banana porridge',
+    'Mind score',
+    'Body score',
+    'Bond score',
+    'Family journal reflection',
+    'Family walk',
+    'First family holiday',
+    'Museum visit',
+    'Vegetable pasta',
+    'Morning strength workout',
+    'Cycling',
+    'Community discussion',
+    'Community reply',
+    'Pro',
+    'Health Connect',
+    'Kilograms',
+    'of 2500 saved records'
+   ]){
+    assert.ok(body.includes(expected),'Missing: '+expected);
+   }
+
+   assert.doesNotMatch(body,/2026-11-18T10:00:00Z/);
+   assert.doesNotMatch(body,/PRIVATE-ACTION-ID/);
+  } finally {await parsed.destroy();}
+ } finally {await generated.dispose();}
 });

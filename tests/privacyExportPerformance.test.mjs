@@ -211,14 +211,49 @@ if(!isBaseline){
  test('too little remaining worker time releases ready export before metadata or send',async()=>{
   const h=emailHarness();await processExport(h.admin,h.op,Date.now()+20_000);assert.deepEqual(h.calls,['capture_account_export']);assert.equal(h.sent.length,0);assert.equal(h.patches[0].attempts,5);
  });
- test('PDF attachment render budget chooses the existing authenticated two-format link before first handoff',async()=>{
-  const h=emailHarness();await processExport(h.admin,h.op);assert.equal(h.sent.length,1);assert.equal(h.sent[0].attachments,undefined);assert.match(h.sent[0].html,/Download your PDF or structured JSON copy/);assert.ok(h.sent[0].html.includes('/api/account/exports/'+h.op.id+'/download?format=pdf'));assert.ok(h.sent[0].html.includes('/api/account/exports/'+h.op.id+'/download?format=json'));assert.ok(!h.sent[0].html.includes('/privacy-request/confirm'));assert.equal(h.sent[0].idempotencyKey,`privacy-export/${h.op.id}`);assert.equal(h.op.checkpoint.exportPresentation.mode,'link');assert.equal(h.calls.at(-1),'record_privacy_email_result');
+ test('PDF attachment timeout never sends a redirect email',async()=>{
+  const h=emailHarness();
+  await assert.rejects(processExport(h.admin,h.op),
+    e=>e.code==='export_pdf_budget_exceeded');
+  assert.equal(h.sent.length,0);
+  assert.equal(h.op.checkpoint.exportPresentation,undefined);
+  assert.ok(!h.calls.includes('authorize_account_export_send'));
  });
- test('oversized rendered PDF still sends both secure download links without attachments',async()=>{
+ test('late attachment preparation uses bounded retry without sending a redirect email',async()=>{
+  const h=emailHarness();
+  const realNow=Date.now;
+  let clock=realNow();
+  Date.now=()=>clock;
+  let disposed=false;
+  globalThis[fixture].renderExportPdf=async()=>{
+    clock+=25_000;
+    return {bytes:5_000_000,path:'must-not-read',
+      dispose:async()=>{disposed=true;}};
+  };
+  try {
+    await assert.rejects(processExport(h.admin,h.op,clock+50_000),
+      e=>e.code==='export_preparation_deadline_exceeded');
+    assert.ok(disposed);
+    assert.equal(h.sent.length,0);
+    assert.equal(h.op.checkpoint.exportPresentation,undefined);
+    assert.equal(h.patches.length,0);
+    assert.equal(h.op.attempts,6);
+    assert.ok(!h.calls.includes('authorize_account_export_send'));
+  } finally {Date.now=realNow;}
+ });
+ test('oversized new export never sends download links',async()=>{
   const h=emailHarness();let disposed=false;
-  globalThis[fixture].renderExportPdf=async()=>({bytes:5_000_000,path:'must-not-read-oversized-pdf',dispose:async()=>{disposed=true;}});
-  await processExport(h.admin,h.op);assert.ok(disposed);assert.equal(h.sent[0].attachments,undefined);assert.equal(h.op.checkpoint.exportPresentation.mode,'link');
-  for(const format of ['pdf','json'])assert.ok(h.sent[0].html.includes('/api/account/exports/'+h.op.id+'/download?format='+format));
+  globalThis[fixture].renderExportPdf=async()=>({
+    bytes:5_000_000,
+    path:'must-not-read-oversized-pdf',
+    dispose:async()=>{disposed=true;}
+  });
+  await assert.rejects(processExport(h.admin,h.op),
+    e=>e.code==='export_attachment_budget_exceeded');
+  assert.ok(disposed);
+  assert.equal(h.sent.length,0);
+  assert.equal(h.op.checkpoint.exportPresentation,undefined);
+  assert.ok(!h.calls.includes('authorize_account_export_send'));
  });
  test('existing handed-off version 2 link preserves exact saved email on retry',async()=>{
   const h=emailHarness();h.op.handoff_at=new Date().toISOString();h.op.checkpoint.exportPresentation={version:2,mode:'link',html:'original link',hashes:[]};
