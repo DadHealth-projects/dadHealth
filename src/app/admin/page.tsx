@@ -1,5 +1,7 @@
 "use client";
 
+import { londonWeekStart as currentMondayDateInput } from "@/lib/reports/weekly-report-calendar";
+
 import {
   adminFetch,
   ADMIN_AUTH_REJECTED_EVENT,
@@ -99,13 +101,6 @@ interface WeeklyRecipeAssignment {
   week_start: string;
   recipe_id: string;
   recipe_title: string;
-}
-
-function currentMondayDateInput(): string {
-  const date = new Date();
-  date.setHours(0, 0, 0, 0);
-  date.setDate(date.getDate() - ((date.getDay() + 6) % 7));
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
 interface Therapist {

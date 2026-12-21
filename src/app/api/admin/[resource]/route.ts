@@ -268,6 +268,10 @@ async function fetchPosthogPageviews7d(): Promise<number | null> {
 
 // ── GET ─────────────────────────────────────────────────────────────────────
 
+function currentChallenge<T extends { active: boolean; active_until: string | null }>(row: T) {
+  return { ...row, active: row.active && !!row.active_until && Date.parse(row.active_until) > Date.now() };
+}
+
 export async function GET(
   _req: Request,
   context: { params: Promise<Params> },
@@ -283,11 +287,11 @@ export async function GET(
       case "challenges": {
         const { data, error } = await supabase
           .from("weekly_challenges")
-          .select("id, title, description, active, created_at")
+          .select("id, title, description, active, created_at, active_until")
           .order("active", { ascending: false })
           .order("created_at", { ascending: false });
         if (error) throw error;
-        return NextResponse.json(data ?? []);
+        return NextResponse.json((data ?? []).map(currentChallenge));
       }
 
       case "recipes": {
@@ -640,11 +644,11 @@ export async function PATCH(
         .from("weekly_challenges")
         .update(updates)
         .eq("id", id!)
-        .select("id, title, description, active, created_at")
+        .select("id, title, description, active, created_at, active_until")
         .maybeSingle();
       if (error) throw error;
       if (!data) return NextResponse.json({ error: "This weekly challenge no longer exists." }, { status: 404 });
-      return NextResponse.json(data);
+      return NextResponse.json(currentChallenge(data));
     } catch (err) {
       console.error("[admin PATCH challenges content]", safeError(err));
       return NextResponse.json({ error: "This weekly challenge could not be updated. Please try again." }, { status: 500 });
