@@ -131,3 +131,15 @@ test("Weekly Challenge participation and completion are deduplicated, counted, a
   assert.equal(policies.includes("start_weekly_challenge"), false);
   assert.equal(schema.includes("challenge_progress"), false);
 });
+
+test("challenge expiration covers client reads, new completions and privileged dispatch", async () => {
+  const sql = await source("supabase/migrations/20261220140000_uk_weekly_content.sql");
+  const dispatch = await source("src/app/api/notifications/dispatch/route.ts");
+  assert.ok(sql.includes("(public.uk_content_week() + 7)::timestamp at time zone 'Europe/London'"));
+  assert.ok(sql.includes("before insert or update of active"));
+  assert.ok(sql.includes("using (active is true and active_until > now())"));
+  const receipt = sql.indexOf("return v_completed_at;");
+  const expiry = sql.indexOf("and challenge.active_until > now()");
+  assert.ok(receipt >= 0 && expiry > receipt && sql.indexOf("set completed_at = now()") > expiry);
+  assert.ok(dispatch.includes('.gt("active_until", now.toISOString())'));
+});

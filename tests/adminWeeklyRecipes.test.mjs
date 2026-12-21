@@ -19,7 +19,7 @@ test('weekly recipe API loads schedules without PostgREST relationship joins', (
   assert.match(route, /from\("free_weekly_recipe_assignments"\)[\s\S]*?select\("week_start, recipe_id"\)/);
   assert.doesNotMatch(route, /recipes\(title\)/);
   assert.match(route, /recipeTitles\.get\(row\.recipe_id\)/);
-  assert.match(route, /\.gte\("week_start", currentMondayDateUtc\(\)\)/);
+  assert.match(route, /\.gte\("week_start", londonWeekStart\(\)\)/);
 });
 
 test('Recipe Manager exposes current and future weekly scheduling', () => {
