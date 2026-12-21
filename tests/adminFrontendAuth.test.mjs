@@ -41,6 +41,12 @@ const source = readFileSync(
   'utf8',
 );
 
+const calendar = {};
+runInNewContext(ts.transpileModule(readFileSync(
+  new URL('../src/lib/reports/weekly-report-calendar.ts', import.meta.url), 'utf8',
+), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
+{ exports: calendar, Intl, Date });
+
 const compiled = ts.transpileModule(source, {
   compilerOptions: {
     module: ts.ModuleKind.CommonJS,
@@ -119,6 +125,7 @@ function loadPage(authHandler, resourceHandler) {
     clearTimeout,
     console,
     require(name) {
+      if (name === '@/lib/reports/weekly-report-calendar') return calendar;
       if (name === '@/lib/admin/client') {
         return clientExports;
       }
@@ -554,10 +561,8 @@ test('expired session preserves recipe draft through reauthentication without re
 
   await waitFor(() => {
     assert.equal(saveAttempts, 2);
-    assert.equal(
-      view.queryByPlaceholderText('Recipe title'),
-      null,
-    );
+    // During polling, avoid formatting an entire mounted React tree on each mismatch.
+    assert.ok(view.queryByPlaceholderText('Recipe title') === null, 'Saved recipe form must close');
   });
 });
 
@@ -653,10 +658,7 @@ test('concurrent authorization failures share one reauthentication screen', asyn
       view.getAllByPlaceholderText('Enter your admin key').length,
       1,
     );
-    assert.equal(
-      view.queryByRole('button', { name: 'Sign out' }),
-      null,
-    );
+    assert.ok(view.queryByRole('button', { name: 'Sign out' }) === null, 'Sign out must be hidden');
   });
 
   fireEvent.change(login, {
@@ -1089,10 +1091,7 @@ for (const scenario of [
 
         if (outcome === 'success') {
           await waitFor(() => {
-            assert.equal(
-              view.queryByRole('button', { name: scenario.button }),
-              null,
-            );
+            assert.ok(view.queryByRole('button', { name: scenario.button }) === null, 'Saved form must close');
             assert.ok(reads > initialReads);
           });
 
