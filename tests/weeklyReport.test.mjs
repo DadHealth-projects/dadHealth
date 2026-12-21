@@ -441,3 +441,13 @@ for (const [week, delivery] of [
     assert.throws(() => projectV2(input, 'pro'));
   });
 }
+
+test('editorial Monday starts at London midnight across both clock changes', () => {
+  for (const [boundary, monday] of [
+    ['2027-03-28T23:00:00Z', '2027-03-29'],
+    ['2027-11-01T00:00:00Z', '2027-11-01'],
+  ]) {
+    assert.equal(reportCalendarDependency.londonWeekStart(new Date(boundary)), monday);
+    assert.notEqual(reportCalendarDependency.londonWeekStart(new Date(Date.parse(boundary) - 1)), monday);
+  }
+});

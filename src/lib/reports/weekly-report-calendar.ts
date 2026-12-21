@@ -30,7 +30,7 @@ export function reportReleaseForWeek(weekStart: string): ReportRelease {
     deliveryAt: new Date(candidate.getTime() - (hour - releaseHour) * 3600000).toISOString() };
 }
 
-export function latestReleasedReportWeek(now: Date): ReportRelease {
+export function londonWeekStart(now = new Date()): string {
   if (!Number.isFinite(now.getTime())) throw new Error('Invalid observation time');
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Europe/London', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -38,9 +38,14 @@ export function latestReleasedReportWeek(now: Date): ReportRelease {
   const part = (type: string) => parts.find(p => p.type === type)!.value;
   const today = dateKey(`${part('year')}-${part('month')}-${part('day')}`);
   const monday = new Date(today.getTime() - ((today.getUTCDay() + 6) % 7) * 86400000);
-  let release = reportReleaseForWeek(monday.toISOString().slice(0, 10));
+  return monday.toISOString().slice(0, 10);
+}
+
+export function latestReleasedReportWeek(now: Date): ReportRelease {
+  const weekStart = londonWeekStart(now);
+  let release = reportReleaseForWeek(weekStart);
   if (now.getTime() < Date.parse(release.deliveryAt)) {
-    release = reportReleaseForWeek(new Date(monday.getTime() - 7 * 86400000).toISOString().slice(0, 10));
+    release = reportReleaseForWeek(new Date(dateKey(weekStart).getTime() - 7 * 86400000).toISOString().slice(0, 10));
   }
   return release;
 }
