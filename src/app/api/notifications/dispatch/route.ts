@@ -258,6 +258,7 @@ export async function GET(request: Request) {
               .from("weekly_challenges")
               .select("id, title, description")
               .eq("active", true)
+              .gt("active_until", now.toISOString())
               .order("created_at", { ascending: false })
               .limit(1)
               .maybeSingle();

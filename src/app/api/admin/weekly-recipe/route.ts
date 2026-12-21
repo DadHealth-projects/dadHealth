@@ -1,3 +1,4 @@
+import { londonWeekStart } from "@/lib/reports/weekly-report-calendar";
 import { safeError } from '@/lib/safeError';
 ﻿import { NextResponse } from "next/server";
 import { verifyAdmin } from "@/lib/admin/guard";
@@ -8,13 +9,6 @@ function getAdminSupabase() {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) throw new Error("Supabase not configured");
   return createClient(url, key);
-}
-
-function currentMondayDateUtc(): string {
-  const date = new Date();
-  date.setUTCHours(0, 0, 0, 0);
-  date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
-  return date.toISOString().slice(0, 10);
 }
 
 export async function GET() {
@@ -31,7 +25,7 @@ export async function GET() {
       supabase
         .from("free_weekly_recipe_assignments")
         .select("week_start, recipe_id")
-        .gte("week_start", currentMondayDateUtc())
+        .gte("week_start", londonWeekStart())
         .order("week_start", { ascending: true })
         .limit(52),
     ]);
