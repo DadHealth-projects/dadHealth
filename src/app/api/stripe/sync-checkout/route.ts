@@ -1,6 +1,6 @@
 import { safeError } from '@/lib/safeError';
 import { NextResponse } from "next/server";
-import Stripe from "stripe";
+import { isProSubscriptionStatus } from "@/lib/stripe/subscription";
 import { subscriptionPeriodEnd } from "@/lib/stripe/verified-fields";
 import { createServerSupabaseClient } from "@/utils/supabase/server";
 import { getStripe } from "@/lib/stripe/server";
@@ -29,6 +29,7 @@ export async function POST(request: Request) {
     }
 
     const stripe = getStripe();
+    const verificationStartedAt = new Date().toISOString();
     const session = await stripe.checkout.sessions.retrieve(sessionId, {
       expand: ["subscription"],
     });
@@ -39,29 +40,27 @@ export async function POST(request: Request) {
 
     const sessionUserId =
       session.client_reference_id ?? session.metadata?.supabase_user_id ?? undefined;
-    if (!sessionUserId || sessionUserId !== user.id) {
+    if (sessionUserId !== user.id || (session.metadata?.supabase_user_id && session.metadata.supabase_user_id !== user.id)) {
       return NextResponse.json({ error: "Session does not belong to this account" }, { status: 403 });
     }
 
-    const customerId = typeof session.customer === "string" ? session.customer : session.customer?.id;
-    const subExpanded = session.subscription;
-    const subId =
-      typeof subExpanded === "string"
-        ? subExpanded
-        : subExpanded && typeof subExpanded === "object" && "id" in subExpanded
-          ? (subExpanded as Stripe.Subscription).id
-          : null;
-
-    const verificationStartedAt = new Date().toISOString();
-    let subscription: Stripe.Subscription | null =
-      typeof subExpanded === "object" && subExpanded && "status" in subExpanded
-        ? subExpanded as Stripe.Subscription
-        : null;
-    if (!subscription && subId) subscription = await stripe.subscriptions.retrieve(subId);
-    const status = subscription?.status ?? null;
-
-    if (!customerId || !subId || !status || !subscription) {
+    if (session.status !== "complete" || !["paid", "no_payment_required"].includes(session.payment_status)) {
       return NextResponse.json({ error: "Subscription not ready yet" }, { status: 422 });
+    }
+
+    const customerId = typeof session.customer === "string" ? session.customer : session.customer?.id;
+    const subscription = typeof session.subscription === "string"
+      ? await stripe.subscriptions.retrieve(session.subscription)
+      : session.subscription;
+
+    if (!customerId || !subscription?.id || !subscription.status) {
+      return NextResponse.json({ error: "Subscription not ready yet" }, { status: 422 });
+    }
+
+    const { id: subId, customer, status } = subscription;
+    if ((typeof customer === "string" ? customer : customer.id) !== customerId ||
+        subscription.metadata?.supabase_user_id !== user.id) {
+      return NextResponse.json({ error: "Session does not belong to this account" }, { status: 403 });
     }
 
     let periodEnd: string;
@@ -82,9 +81,13 @@ export async function POST(request: Request) {
       current_period_end: periodEnd,
       auto_renews: !subscription.cancel_at_period_end && subscription.status !== "canceled",
       last_verified_at: verificationStartedAt,
+      trial_end: subscription.trial_end ? new Date(subscription.trial_end * 1000).toISOString() : null,
     });
 
-    return NextResponse.json({ ok: true, status });
+    return NextResponse.json({
+      ok: isProSubscriptionStatus(status) && Date.parse(periodEnd) > Date.now(),
+      status,
+    });
   } catch (e) {
     console.error("[stripe/sync-checkout]", safeError(e));
     return NextResponse.json({ error: "Could not sync subscription" }, { status: 500 });

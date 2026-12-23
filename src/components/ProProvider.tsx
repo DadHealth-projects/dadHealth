@@ -1,4 +1,4 @@
-import { useState, createContext, useContext, ReactNode, useEffect, useCallback } from "react";
+import { useState, useRef, createContext, useContext, ReactNode, useEffect, useCallback } from "react";
 import { Lock } from "lucide-react";
 import { toast } from "sonner";
 import Logo from "@/components/Logo";
@@ -7,20 +7,16 @@ import { useAuth } from "@/contexts/AuthContext";
 import LoginPromptModal from "@/components/LoginPromptModal";
 
 interface ProContextType {
-  isPro: boolean;
-  isSubscribed: boolean;
-  setPro: (val: boolean) => void;
-  setSubscribed: (val: boolean) => void;
+  isPro: boolean | null;
+  isSubscribed: boolean | null;
   showPaywall: (featureName: string) => void;
-  refreshSubscription: () => Promise<{ isPro: boolean }>;
+  refreshSubscription: () => Promise<{ isPro: boolean | null }>;
   startCheckout: (plan: "monthly" | "annual") => Promise<void>;
 }
 
 const ProContext = createContext<ProContextType>({
   isPro: false,
   isSubscribed: false,
-  setPro: () => {},
-  setSubscribed: () => {},
   showPaywall: () => {},
   refreshSubscription: async () => ({ isPro: false }),
   startCheckout: async () => {},
@@ -28,28 +24,54 @@ const ProContext = createContext<ProContextType>({
 
 export const useProStatus = () => useContext(ProContext);
 
+export async function manageSubscription(signal?: AbortSignal) {
+  try {
+    const response = await fetch("/api/stripe/portal", { method: "POST", signal });
+    const data = await response.json();
+    if (signal?.aborted) return;
+    if (!response.ok || !data.url) throw new Error();
+    window.location.href = data.url;
+  } catch {
+    if (!signal?.aborted) toast.error("Could not open billing portal");
+  }
+}
+
 export const ProProvider = ({ children }: { children: ReactNode }) => {
   const { user, openAuthModal } = useAuth();
-  const [isPro, setIsPro] = useState(false);
-  const [isSubscribed, setIsSubscribed] = useState(false);
+  const owner = user?.id;
+  const [verified, setVerified] = useState<{ owner: string; isPro: boolean; isSubscribed: boolean } | null>(null);
+  const isPro = !owner ? false : verified?.owner === owner ? verified.isPro : null;
+  const isSubscribed = !owner ? false : verified?.owner === owner ? verified.isSubscribed : null;
   const [paywallFeature, setPaywallFeature] = useState<string | null>(null);
+  const request = useRef(0);
+  const checkout = useRef<AbortController | null>(null);
 
   const refreshSubscription = useCallback(async () => {
-    if (!user) {
-      setIsPro(false);
-      setIsSubscribed(false);
-      return { isPro: false };
+    if (!owner) return { isPro: false };
+    const current = ++request.current;
+    try {
+      const res = await fetch("/api/stripe/subscription");
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      if (typeof data?.isPro !== "boolean" || typeof data.isSubscribed !== "boolean") throw new Error();
+      if (current !== request.current) return { isPro: null };
+      setVerified({ owner, isPro: data.isPro, isSubscribed: data.isSubscribed });
+      return { isPro: data.isPro as boolean };
+    } catch {
+      if (current === request.current) toast.error("Subscription status unavailable");
+      return { isPro: null };
     }
-    const res = await fetch("/api/stripe/subscription");
-    const data = (await res.json()) as { isPro?: boolean; isSubscribed?: boolean };
-    const pro = !!data.isPro;
-    setIsPro(pro);
-    setIsSubscribed(!!data.isSubscribed);
-    return { isPro: pro };
-  }, [user]);
+  }, [owner]);
 
   useEffect(() => {
+    setVerified(null);
+    setPaywallFeature(null);
     void refreshSubscription();
+    return () => {
+      request.current++;
+      checkout.current?.abort();
+      checkout.current = null;
+    };
   }, [refreshSubscription]);
 
   useEffect(() => {
@@ -80,27 +102,46 @@ export const ProProvider = ({ children }: { children: ReactNode }) => {
         openAuthModal();
         return;
       }
-      const res = await fetch("/api/stripe/checkout", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plan }),
-      });
-      const data = (await res.json()) as { error?: string; url?: string };
-      if (res.status === 401) {
-        openAuthModal();
-        return;
+      if (isPro !== false || checkout.current) return;
+      if (new URLSearchParams(window.location.search).get("checkout") === "success") return;
+      const controller = new AbortController();
+      checkout.current = controller;
+      try {
+        const res = await fetch("/api/stripe/checkout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ plan }),
+          signal: controller.signal,
+        });
+        const data = await res.json();
+        if (controller.signal.aborted) return;
+        if (res.status === 401) {
+          openAuthModal();
+          return;
+        }
+        if (res.status === 409) {
+          setPaywallFeature(null);
+          if (data.pending) toast.error("Checkout is already in progress.");
+          else if (data.manage) await manageSubscription(controller.signal);
+          else await refreshSubscription();
+          return;
+        }
+        if (!res.ok || !data.url) {
+          toast.error("Checkout unavailable");
+          return;
+        }
+        window.location.href = data.url;
+      } catch {
+        if (!controller.signal.aborted) toast.error("Checkout unavailable");
+      } finally {
+        if (checkout.current === controller) checkout.current = null;
       }
-      if (!res.ok) {
-        toast.error(typeof data.error === "string" ? data.error : "Checkout unavailable");
-        return;
-      }
-      if (data.url) window.location.href = data.url;
     },
-    [user, openAuthModal]
+    [user, openAuthModal, isPro, refreshSubscription]
   );
 
   const showPaywall = (featureName: string) => {
-    if (!isPro) {
+    if (isPro === false) {
       setPaywallFeature(featureName);
     }
   };
@@ -110,8 +151,6 @@ export const ProProvider = ({ children }: { children: ReactNode }) => {
       value={{
         isPro,
         isSubscribed,
-        setPro: setIsPro,
-        setSubscribed: setIsSubscribed,
         showPaywall,
         refreshSubscription,
         startCheckout,
@@ -208,7 +247,7 @@ const PaywallModal = ({ featureName, onClose, onStartCheckout }: PaywallModalPro
           START {plan === "annual" ? "ANNUAL" : "MONTHLY"} PLAN &rarr;
         </LimeButton>
         <p className="text-[11px] text-muted-foreground text-center mt-2">
-          7-day free trial for eligible new subscribers. Payment details required. Your chosen paid subscription begins automatically unless you cancel before the trial ends.
+          Eligible new subscribers get 7 days free, then pay automatically unless cancelled. Returning subscribers pay today. Payment details required.
         </p>
 
         <button
