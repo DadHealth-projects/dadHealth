@@ -1,7 +1,11 @@
 import { safeError } from '@/lib/safeError';
 import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/utils/supabase/server";
+import type Stripe from "stripe";
+import { createAdminSupabaseClient } from "@/utils/supabase/admin";
+import { getSubscriptionSummary } from "@/lib/native-subscriptions/store";
 import { getStripe } from "@/lib/stripe/server";
+import { reserveStripeCheckout } from "@/lib/stripe/checkout-reservation";
 import {
   getStripePlanIdentifier,
   getTrialDays,
@@ -22,43 +26,34 @@ async function resolveCheckoutPriceId(
   plan: "monthly" | "annual",
   stripe: ReturnType<typeof getStripe>
 ): Promise<string> {
-  if (isStripePriceId(rawIdentifier)) return rawIdentifier;
+  const interval = plan === "monthly" ? "month" : "year";
+  const matches = (price: Stripe.Price) =>
+    price.active && price.recurring?.interval === interval && price.recurring.interval_count === 1;
+
+  if (isStripePriceId(rawIdentifier)) {
+    const price = await stripe.prices.retrieve(rawIdentifier);
+    if (!matches(price)) throw new StripeCheckoutConfigError("Invalid plan cadence");
+    return price.id;
+  }
 
   if (isStripeProductId(rawIdentifier)) {
     const product = await stripe.products.retrieve(rawIdentifier, { expand: ["default_price"] });
-    const defaultPrice = product.default_price;
-    if (typeof defaultPrice === "string" && defaultPrice.startsWith("price_")) {
-      return defaultPrice;
-    }
-    if (
-      defaultPrice &&
-      typeof defaultPrice === "object" &&
-      "id" in defaultPrice &&
-      typeof defaultPrice.id === "string" &&
-      defaultPrice.id.startsWith("price_")
-    ) {
-      return defaultPrice.id;
-    }
+    const price = typeof product.default_price === "string"
+      ? await stripe.prices.retrieve(product.default_price)
+      : product.default_price;
+    if (price && matches(price)) return price.id;
 
-    // Fallback for products that do not set default_price in Dashboard:
-    // pick an active recurring price matching the requested plan cadence.
-    const recurringInterval = plan === "monthly" ? "month" : "year";
     const prices = await stripe.prices.list({
       product: rawIdentifier,
       active: true,
       type: "recurring",
       limit: 100,
     });
-    const matched = prices.data.find(
-      (price) =>
-        price.recurring?.interval === recurringInterval &&
-        typeof price.id === "string" &&
-        price.id.startsWith("price_")
-    );
+    const matched = prices.data.find(matches);
     if (matched?.id) return matched.id;
 
     throw new StripeCheckoutConfigError(
-      `Stripe product ${rawIdentifier} has no usable ${recurringInterval} recurring price`
+      `Stripe product ${rawIdentifier} has no usable ${interval} recurring price`
     );
   }
 
@@ -94,7 +89,44 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Sign in required" }, { status: 401 });
     }
 
+    const admin = createAdminSupabaseClient();
+    const summary = await getSubscriptionSummary(admin, user.id);
+    if (!summary.canPurchase) {
+      return NextResponse.json({ manage: false }, { status: 409 });
+    }
+
+    const [profileResult, historyResult] = await Promise.all([
+      admin.from("user_profile").select("stripe_customer_id,stripe_subscription_id")
+        .eq("user_id", user.id).maybeSingle(),
+      admin.from("subscription_entitlements").select("id,provider,status,provider_account_id")
+        .eq("user_id", user.id).order("created_at", { ascending: false }),
+    ]);
+    if (profileResult.error) throw profileResult.error;
+    if (historyResult.error) throw historyResult.error;
+    const profile = profileResult.data;
+    const history = historyResult.data;
+    const customer = profile?.stripe_customer_id;
     const stripe = getStripe();
+    const overdue = history.find(row => row.provider === "stripe" && row.status === "past_due");
+    if (overdue) {
+      if (!customer || (overdue.provider_account_id && overdue.provider_account_id !== customer)) {
+        return NextResponse.json({ error: "Checkout unavailable" }, { status: 503 });
+      }
+      return NextResponse.json({ manage: true }, { status: 409 });
+    }
+
+    // The latest Stripe event may still be on its way to the entitlement store.
+    let previous = history[0]?.id ?? profile?.stripe_subscription_id;
+    const terminalSubscriptions = new Set<string>();
+    if (customer) {
+      for await (const subscription of stripe.subscriptions.list({ customer, status: "all", limit: 100 })) {
+        if (!["canceled", "incomplete_expired"].includes(subscription.status)) {
+          return NextResponse.json({ manage: true }, { status: 409 });
+        }
+        terminalSubscriptions.add(subscription.id);
+        previous ??= subscription.id;
+      }
+    }
     
     // Use the request origin to ensure the cancel/success URLs match exactly
     // where the user is visiting from (preventing vercel.app URLs if on custom domain)
@@ -103,27 +135,30 @@ export async function POST(request: Request) {
     const origin = reqOrigin || getSiteUrl();
 
     const priceId = await resolveCheckoutPriceId(rawIdentifier, plan, stripe);
-    const trialDays = getTrialDays();
-
-    const session = await stripe.checkout.sessions.create({
+    const trialDays = previous ? 0 : getTrialDays();
+    const result = await reserveStripeCheckout(admin, stripe, user.id, {
       mode: "subscription",
       line_items: [{ price: priceId, quantity: 1 }],
       success_url: `${origin}/pricing?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${origin}/pricing?checkout=canceled`,
       client_reference_id: user.id,
-      customer_email: user.email ?? undefined,
+      ...(customer
+        ? { customer }
+        : { customer_email: user.email ?? undefined }),
       metadata: { supabase_user_id: user.id },
+      ...(previous ? {
+        custom_text: {
+          submit: { message: "No free trial applies. Your paid subscription starts today and renews automatically unless cancelled." },
+        },
+      } : {}),
       subscription_data: {
         metadata: { supabase_user_id: user.id },
         ...(trialDays > 0 ? { trial_period_days: trialDays } : {}),
       },
-    });
+    }, terminalSubscriptions);
 
-    if (!session.url) {
-      return NextResponse.json({ error: "Checkout session missing URL" }, { status: 500 });
-    }
-
-    return NextResponse.json({ url: session.url });
+    if ("pending" in result) return NextResponse.json(result, { status: 409 });
+    return NextResponse.json(result);
   } catch (e) {
     console.error("[stripe/checkout]", safeError(e));
     if (e instanceof StripeCheckoutConfigError) {
