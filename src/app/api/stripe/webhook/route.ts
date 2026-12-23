@@ -38,6 +38,7 @@ export async function POST(request: Request) {
 
   try {
     switch (event.type) {
+      case "checkout.session.async_payment_succeeded":
       case "checkout.session.completed": {
         const session = event.data.object as Stripe.Checkout.Session;
         if (session.mode !== "subscription") break;
@@ -93,6 +94,7 @@ export async function POST(request: Request) {
         });
         break;
       }
+      case "invoice.payment_failed":
       case "invoice.paid": {
         const invoice=event.data.object as Stripe.Invoice;
         const subscriptionId = invoiceSubscriptionId(invoice);
@@ -101,14 +103,16 @@ export async function POST(request: Request) {
         const sub=await getStripe().subscriptions.retrieve(subscriptionId);
         const userId=getUserIdFromSubscription(sub);
         if(!userId || await privacyOwnerRemoved(createAdminSupabaseClient(),userId,'stripe',sub.id)) break;
-        const payment=stripePaidEvidence(invoice,sub.id);
+        const payment=event.type === "invoice.paid"
+          ? stripePaidEvidence(invoice,sub.id)
+          : undefined;
         await syncUserProfile(userId,{
           stripe_customer_id:typeof sub.customer==='string'?sub.customer:sub.customer.id,
           stripe_subscription_id:sub.id,subscription_status:sub.status,
           current_period_end:subscriptionPeriodEnd(sub),
           auto_renews:!sub.cancel_at_period_end && sub.status!=='canceled',last_verified_at:verificationStartedAt,
           trial_end:sub.trial_end?new Date(sub.trial_end*1000).toISOString():null,
-          verifiedPayment:payment,
+          ...(payment ? { verifiedPayment: payment } : {}),
         });
         break;
       }
