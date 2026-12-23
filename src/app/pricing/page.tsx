@@ -1,21 +1,24 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
 import SitePageShell from "@/components/SitePageShell";
 import LimeButton from "@/components/LimeButton";
 import LoginPromptModal from "@/components/LoginPromptModal";
-import { useProStatus } from "@/components/ProProvider";
+import { manageSubscription, useProStatus } from "@/components/ProProvider";
 import { useAuth } from "@/contexts/AuthContext";
 
-type CheckoutState = "success" | "canceled" | null;
+type CheckoutState = { owner: string; state: "checking" | "success" | "unconfirmed" } | "canceled" | null;
 
 export default function PricingPage() {
-  const [checkoutState, setCheckoutState] = useState<CheckoutState>(null);
+  const [receipt, setCheckoutState] = useState<CheckoutState>(null);
   const [showLoginPrompt, setShowLoginPrompt] = useState(false);
-  const { user, openAuthModal } = useAuth();
+  const { user, openAuthModal, loading } = useAuth();
   const { isPro, startCheckout, refreshSubscription } = useProStatus();
+  const owner = user?.id;
+  const checkoutState = receipt === "canceled" ? receipt : receipt?.owner === owner ? receipt?.state : null;
   const isActivePro = Boolean(user && isPro);
+  const showBilling = !loading && isPro !== null && checkoutState !== "checking" &&
+    (checkoutState !== "unconfirmed" || isActivePro);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -25,7 +28,7 @@ export default function PricingPage() {
       setCheckoutState("canceled");
       return;
     }
-    if (checkout !== "success") return;
+    if (checkout !== "success" || !owner) return;
 
     const sessionId = params.get("session_id");
     if (!sessionId?.startsWith("cs_")) {
@@ -33,18 +36,39 @@ export default function PricingPage() {
       return;
     }
 
-    setCheckoutState("success");
+    const controller = new AbortController();
+    const { signal } = controller;
+    setCheckoutState({ owner, state: "checking" });
 
     void (async () => {
-      let { isPro: unlocked } = await refreshSubscription();
-      for (let attempt = 0; attempt < 10 && !unlocked; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 600));
-        ({ isPro: unlocked } = await refreshSubscription());
-      }
+      try {
+        const response = await fetch("/api/stripe/sync-checkout", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sessionId }),
+          signal,
+        });
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        if (signal.aborted) return;
+        if (result.ok !== true) throw new Error();
 
-      window.history.replaceState({}, "", "/pricing");
+        let { isPro: unlocked } = await refreshSubscription();
+        for (let attempt = 0; attempt < 10 && unlocked === false && !signal.aborted; attempt += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          if (signal.aborted) return;
+          ({ isPro: unlocked } = await refreshSubscription());
+        }
+        if (signal.aborted) return;
+        if (!unlocked) throw new Error();
+        setCheckoutState({ owner, state: "success" });
+        window.history.replaceState({}, "", "/pricing");
+      } catch {
+        if (!signal.aborted) setCheckoutState({ owner, state: "unconfirmed" });
+      }
     })();
-  }, [refreshSubscription]);
+    return () => controller.abort();
+  }, [owner, refreshSubscription]);
 
   function startAnnualCheckout() {
     if (!user) {
@@ -62,17 +86,6 @@ export default function PricingPage() {
     void startCheckout("monthly");
   }
 
-  async function manageSubscription() {
-    const response = await fetch("/api/stripe/portal", { method: "POST" });
-    const data = (await response.json()) as { error?: string; url?: string };
-
-    if (!response.ok) {
-      toast.error(typeof data.error === "string" ? data.error : "Could not open billing portal");
-      return;
-    }
-    if (data.url) window.location.href = data.url;
-  }
-
   return (
     <SitePageShell>
       <div className="bg-background text-foreground">
@@ -87,11 +100,17 @@ export default function PricingPage() {
 
           {checkoutState === "success" && (
             <div role="status" aria-live="polite" className="mt-8 border border-primary bg-primary/5 p-5">
-              <p className="font-heading text-base font-extrabold uppercase">Payment successful</p>
+              <p className="font-heading text-base font-extrabold uppercase">Subscription confirmed</p>
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
                 Your Dad Health Pro subscription is active. Every Pro feature is unlocked across the app—thank you for your support.
               </p>
             </div>
+          )}
+
+          {checkoutState === "unconfirmed" && (
+            <p role="alert" className="mt-8 text-sm text-muted-foreground">
+              We could not confirm your subscription. Refresh this page to check again before making another payment.
+            </p>
           )}
 
           {checkoutState === "canceled" && (
@@ -103,7 +122,7 @@ export default function PricingPage() {
             </div>
           )}
 
-          <div className="mt-10 border border-border bg-card p-6 sm:p-8">
+          {showBilling && <div className="mt-10 border border-border bg-card p-6 sm:p-8">
             {isActivePro ? (
               <>
                 <p className="font-heading text-xl font-extrabold uppercase text-primary">Pro is active</p>
@@ -138,7 +157,7 @@ export default function PricingPage() {
                 </div>
               </>
             )}
-          </div>
+          </div>}
         </section>
       </div>
 
