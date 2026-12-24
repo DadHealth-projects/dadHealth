@@ -3,7 +3,8 @@ import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/utils/supabase/server";
 import type Stripe from "stripe";
 import { createAdminSupabaseClient } from "@/utils/supabase/admin";
-import { getSubscriptionSummary } from "@/lib/native-subscriptions/store";
+import { syncUserProfile } from "@/lib/stripe/sync-user-profile";
+import { getSubscriptionSummary, hasUnresolvedPayment } from "@/lib/native-subscriptions/store";
 import { getStripe } from "@/lib/stripe/server";
 import { reserveStripeCheckout } from "@/lib/stripe/checkout-reservation";
 import {
@@ -91,14 +92,14 @@ export async function POST(request: Request) {
 
     const admin = createAdminSupabaseClient();
     const summary = await getSubscriptionSummary(admin, user.id);
-    if (!summary.canPurchase) {
+    if (summary.isPro) {
       return NextResponse.json({ manage: false }, { status: 409 });
     }
 
     const [profileResult, historyResult] = await Promise.all([
       admin.from("user_profile").select("stripe_customer_id,stripe_subscription_id")
         .eq("user_id", user.id).maybeSingle(),
-      admin.from("subscription_entitlements").select("id,provider,status,provider_account_id")
+      admin.from("subscription_entitlements").select("id,provider,status,provider_account_id,provider_subscription_id,current_period_end,auto_renews,trial_end")
         .eq("user_id", user.id).order("created_at", { ascending: false }),
     ]);
     if (profileResult.error) throw profileResult.error;
@@ -108,26 +109,46 @@ export async function POST(request: Request) {
     const customer = profile?.stripe_customer_id;
     const stripe = getStripe();
     const overdue = history.find(row => row.provider === "stripe" && row.status === "past_due");
-    if (overdue) {
-      if (!customer || (overdue.provider_account_id && overdue.provider_account_id !== customer)) {
-        return NextResponse.json({ error: "Checkout unavailable" }, { status: 503 });
-      }
+    if (overdue && (!customer || (overdue.provider_account_id && overdue.provider_account_id !== customer))) {
+      return NextResponse.json({ error: "Checkout unavailable" }, { status: 503 });
+    }
+    if (overdue && (!overdue.provider_subscription_id || !overdue.provider_account_id)) {
       return NextResponse.json({ manage: true }, { status: 409 });
     }
 
     // The latest Stripe event may still be on its way to the entitlement store.
     let previous = history[0]?.id ?? profile?.stripe_subscription_id;
     const terminalSubscriptions = new Set<string>();
+    let reconciled = false;
     if (customer) {
       for await (const subscription of stripe.subscriptions.list({ customer, status: "all", limit: 100 })) {
         if (!["canceled", "incomplete_expired"].includes(subscription.status)) {
           return NextResponse.json({ manage: true }, { status: 409 });
+        }
+        const stale = history.find(row => row.provider === "stripe" &&
+          row.provider_subscription_id === subscription.id && hasUnresolvedPayment(row));
+        if (stale && stale.provider_account_id === customer &&
+            (typeof subscription.customer === "string" ? subscription.customer : subscription.customer.id) === customer &&
+            subscription.metadata?.supabase_user_id === user.id) {
+          // Only a matching terminal provider record can resolve a lost webhook.
+          await syncUserProfile(user.id, {
+            stripe_customer_id: customer, stripe_subscription_id: subscription.id,
+            subscription_status: subscription.status, auto_renews: false,
+            current_period_end: stale.current_period_end, trial_end: stale.trial_end,
+          });
+          reconciled = true;
         }
         terminalSubscriptions.add(subscription.id);
         previous ??= subscription.id;
       }
     }
     
+    if (overdue && !terminalSubscriptions.has(overdue.provider_subscription_id)) {
+      return NextResponse.json({ manage: true }, { status: 409 });
+    }
+    const verified = reconciled ? await getSubscriptionSummary(admin, user.id) : summary;
+    if (!verified.canPurchase) return NextResponse.json({ manage: Boolean(overdue) }, { status: 409 });
+
     // Use the request origin to ensure the cancel/success URLs match exactly
     // where the user is visiting from (preventing vercel.app URLs if on custom domain)
     const reqOrigin = request.headers.get("origin") || 

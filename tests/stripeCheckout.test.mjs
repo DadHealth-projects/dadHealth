@@ -62,9 +62,9 @@ function fixture(route = 'checkout') {
       auth: { getUser: async () => ({ data: { user: h.user } }) },
     }) },
     '@/utils/supabase/admin': { createAdminSupabaseClient: () => admin },
-    '@/lib/native-subscriptions/store': { getSubscriptionSummary: async (client, owner) => {
+    '@/lib/native-subscriptions/store': { hasUnresolvedPayment: row => row.status === 'past_due', getSubscriptionSummary: async (client, owner) => {
       assert.equal(client, admin); assert.equal(owner, 'owner');
-      return { canPurchase: h.allowed, isPro: !h.allowed };
+      return { canPurchase: h.allowed && (!h.unresolved || (h.acceptSync && h.synced.length > 0)), isPro: !h.allowed };
     } },
     '@/lib/stripe/checkout-reservation': {
       reserveStripeCheckout: async (client, provider, owner, params, terminal) => {
@@ -222,5 +222,31 @@ test('incomplete, unpaid and paused subscriptions must be resolved before a new 
     assert.equal(response.status, 409);
     assert.equal((await response.json()).manage, true);
     assert.equal(h.created.length, 0);
+  }
+});
+
+test('unresolved native billing blocks Stripe without losing past-due portal recovery', async () => {
+  const h = fixture();
+  h.unresolved = true;
+  assert.equal((await h.post()).status, 409);
+  assert.equal(h.reservations, undefined);
+  h.history = [{provider:'stripe',status:'past_due'}];
+  assert.equal((await (await h.post()).json()).manage, true);
+});
+
+test('only verified terminal Stripe history and a fresh positive purchase decision clear stale billing', async () => {
+  for (const scenario of ['verified','wrongOwner','notPersisted','absent','retrying']) {
+    const h = fixture();
+    h.unresolved = true;
+    h.acceptSync = scenario !== 'notPersisted';
+    h.history = [{id:'row',provider:'stripe',provider_subscription_id:'sub_old',provider_account_id:h.customer,status:'past_due'}];
+    h.live = scenario === 'absent' ? [] : [{id:'sub_old',customer:h.customer,
+      metadata:{supabase_user_id:scenario === 'wrongOwner' ? 'other' : 'owner'},
+      status:scenario === 'retrying' ? 'past_due' : 'canceled'}];
+    const response=await h.post();
+    assert.equal(response.status,scenario === 'verified' ? 200 : 409,scenario);
+    assert.equal(h.created.length,Number(scenario === 'verified'));
+    assert.equal(h.synced.length,Number(['verified','notPersisted'].includes(scenario)));
+    if (h.created.length) assert.equal('trial_period_days' in h.created[0].subscription_data,false);
   }
 });
