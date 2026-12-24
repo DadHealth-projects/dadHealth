@@ -15,7 +15,7 @@ const steps = [
   },
   {
     title: "Dads join",
-    copy: "They download the app, enter your code and get Pro. Already a Dad Health member? Their existing account is added to your company's membership using the email they already use.",
+    copy: "They download the app, enter your code and get full Dad Health access. Already a Dad Health member? Their existing account is added to your company's membership using the email they already use.",
   },
   {
     title: "You see the picture",

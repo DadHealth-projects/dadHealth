@@ -15,7 +15,7 @@ const steps = [
   },
   {
     title: "He carries on",
-    copy: "He continues on his own subscription. If he'd rather not, he keeps a free account.",
+    copy: "He continues on his own subscription. If he'd rather not, his account pauses until he subscribes.",
   },
 ];
 
