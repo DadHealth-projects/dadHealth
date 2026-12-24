@@ -20,6 +20,10 @@ function harness() {
     result: { state: 'available', result: { access: 'free', report: { version: 2 } } } };
   const { GET } = moduleAt('src/app/api/reports/weekly/route.ts', {
     'next/server': { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    '@/lib/native-subscriptions/store': { canUseMemberFeatures: async () => {
+      if (h.unavailable) throw Error('PRIVATE');
+      return !h.denied;
+    } },
     '@/lib/native-subscriptions/auth': { authenticateNativeSubscriptionRequest: async () =>
       h.signedIn ? { user: { id: 'authenticated-owner' }, admin: 'server-client' } : null },
     '@/lib/reports/weekly-report-calendar': calendar,
@@ -65,4 +69,13 @@ test('unexpected backend errors never expose private errors or claim an empty re
   const response = await h.get();
   assert.equal(response.status, 503);
   assert.deepEqual(await response.json(), { state: 'unavailable', reason: 'read_failed', report: null });
+});
+
+test('membership denial and unavailable verification prevent protected reads', async () => {
+  const h = harness();
+  h.denied = true;
+  assert.equal((await h.get()).status, 403);
+  h.unavailable = true;
+  assert.equal((await h.get()).status, 503);
+  assert.equal(h.calls.length, 0);
 });

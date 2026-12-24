@@ -1,3 +1,4 @@
+import { canUseMemberFeatures } from '@/lib/native-subscriptions/store';
 import { NextResponse } from 'next/server';
 import { authenticateNativeSubscriptionRequest } from '@/lib/native-subscriptions/auth';
 import { reportReleaseForWeek } from '@/lib/reports/weekly-report-calendar';
@@ -21,6 +22,9 @@ export async function GET(request: Request) {
       try { reportReleaseForWeek(week); } catch {
         return NextResponse.json({ error: 'Invalid reporting week', code: 'invalid_request' }, { status: 400, headers });
       }
+    }
+    if (!await canUseMemberFeatures(auth.admin, auth.user.id)) {
+      return NextResponse.json({ error: 'Membership required', code: 'membership_required' }, { status: 403, headers });
     }
     const result = await readWeeklyReport(auth.admin, auth.user.id, week);
     if (result.state === 'available') return NextResponse.json({ state: 'available', ...result.result }, { headers });
