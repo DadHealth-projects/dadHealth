@@ -9,14 +9,18 @@ export default function StoreDownloadButtons({
   id,
   prelaunch = false,
 }: StoreDownloadButtonsProps) {
-  return (
-    <div id={id} className="mt-7">
-      {prelaunch && (
-        <p className="mb-3 text-sm leading-relaxed text-muted-foreground sm:text-base">
+  if (prelaunch) {
+    return (
+      <div id={id} className="mt-7">
+        <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
           Coming soon on iPhone and Android
         </p>
-      )}
+      </div>
+    );
+  }
 
+  return (
+    <div id={id} className="mt-7">
       <div className="flex w-full max-w-[340px] items-center gap-3">
         <div className="min-w-0 flex-1">
           <Image
