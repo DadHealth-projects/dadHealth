@@ -243,3 +243,19 @@ test('latest export recovery rejects failed authentication and does not invent m
  h.h.user={id:owner};h.admin.from=()=>{const q={select:()=>q,eq:()=>q,order:()=>q,limit:()=>q,maybeSingle:async()=>({data:null,error:null})};return q;};
  const empty=await route.GET(new Request('https://fixture.invalid/api/account/export',{headers:{Authorization:'Bearer '+token()}}));assert.equal(empty.status,200);assert.equal((await empty.json()).status,null);assert.equal(h.calls.length,0);
 });
+
+test('expired owner can request both export and deletion without a membership lookup', async () => {
+  for (const kind of ['export', 'delete']) {
+    const {h,operations,admin}=harness();
+    admin.rpc=async (name,args)=>{
+      h.calls.push({name,args});
+      return {data:{id,kind,state:'queued'},error:null};
+    };
+    const response=await operations.handleRequest(req({operationId:id,confirmation:'a'.repeat(43),recovery:'b'.repeat(43)}),kind);
+    assert.equal(response.status,202);
+    assert.equal(h.calls.length,1);
+    assert.equal(h.calls[0].name,'request_account_privacy_operation');
+    assert.equal(h.calls[0].args.p_user_id,owner);
+    assert.equal(h.calls[0].args.p_kind,kind);
+  }
+});

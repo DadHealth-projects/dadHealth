@@ -22,9 +22,9 @@ function setup({ pro = false, countError = false, profile = null, profileError =
       async gte() { return { count: 2, error: countError ? { code: '57014' } : null }; },
     };
   } };
-  return new Function('NextResponse', 'getRequestUser', 'supabaseAdmin', 'startOfMonth', 'getSubscriptionSummary', 'FREE_SEARCH_LIMIT', 'console', 'youngestChildBand', 'diagnostics', `${js}; return GET;`)(
+  return new Function('NextResponse', 'getRequestUser', 'supabaseAdmin', 'startOfMonth', 'getSubscriptionSummary', 'canUseMemberFeatures', 'FREE_SEARCH_LIMIT', 'console', 'youngestChildBand', 'diagnostics', `${js}; return GET;`)(
     { json: (body, options) => ({ body, status: options?.status ?? 200 }) },
-    async () => signedIn ? ({ id: 'test-user' }) : null, admin, () => '2026-09-01', async () => ({isPro:pro}), 3, { error() {} }, ageExports.youngestChildBand, () => ({stage(){}, reply:body=>({body,status:200}),fail:(error,status)=>({body:{error},status})}),
+    async () => signedIn ? ({ id: 'test-user' }) : null, admin, () => '2026-09-01', async () => ({isPro:pro}), async () => true, 3, { error() {} }, ageExports.youngestChildBand, () => ({stage(){}, reply:body=>({body,status:200}),fail:(error,status)=>({body:{error},status})}),
   );
 }
 
@@ -35,6 +35,7 @@ test('allowance works without a profile child-age column for Free and Pro', asyn
 
 test('an unavailable count fails closed instead of granting extra Free searches', async () => {
   assert.equal((await setup({ countError: true })({})).status, 503);
+  assert.equal((await setup({ countError: true, pro: true })({})).status, 200);
 });
 
 test('youngest saved age is owner-filtered; no children and failed profile reads require explicit selection', async () => {
