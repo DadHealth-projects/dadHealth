@@ -106,7 +106,7 @@ export default function BusinessHero() {
             Look after the dads on <span className="text-primary">your team.</span>
           </h1>
           <p className="mt-7 max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
-            Dad Health is the mental health, fitness and parenting app built for fathers. Give your working dads full Pro access as a staff benefit, and see how the team is doing without ever seeing who is who.
+            Dad Health is the mental health, fitness and parenting app built for fathers. Give your working dads full Dad Health access as a staff benefit, and see how the team is doing without ever seeing who is who.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <a href="/business/contact" className="inline-flex min-h-12 items-center justify-center rounded-xl border border-primary bg-primary px-6 font-heading text-lg font-extrabold uppercase tracking-[0.06em] text-primary-foreground shadow-[0_0_18px_hsl(var(--primary)/0.10)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">Talk to us</a>

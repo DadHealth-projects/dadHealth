@@ -8,9 +8,9 @@ const plans = [
   {
     size: "From 25 eligible sign-ups",
     title: "Team",
-    intro: "Dad Health Pro as a staff benefit.",
+    intro: "Dad Health as a staff benefit.",
     features: [
-      "Pro access for every dad on your team",
+      "Full Dad Health access for every dad on your team",
       "Company code for easy sign-up",
       "Anonymous team dashboard",
       "Onboarding support and launch materials",
