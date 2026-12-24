@@ -56,7 +56,7 @@ try {
   }), true); checks++;
   assert.equal(await page.locator('#about').evaluate(el => el.nextElementSibling.querySelector('h2')?.textContent.trim()), 'Dad Circles'); checks++;
   const noticeHandle = await choices.elementHandle();
-  for (const [label, path] of [['How it works', '/howitworks'], ['Free & Pro', '/free-and-pro']]) {
+  for (const [label, path] of [['How it works', '/howitworks'], ['Pricing', '/pricing']]) {
     await page.getByRole('button', { name: 'Open menu', exact: true }).click();
     await page.getByRole('navigation', { name: 'Mobile navigation', exact: true }).getByRole('link', { name: label, exact: true }).click();
     await page.waitForURL(base + path);

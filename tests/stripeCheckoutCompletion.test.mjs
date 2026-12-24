@@ -33,6 +33,13 @@ async function render(t, search = '', sync = async () => failure(), status = asy
     '@/contexts/AuthContext': { useAuth: () => ({ user: h.user }) },
     '@/components/LimeButton': { default: ({ children, onClick }) => React.createElement('button', { onClick }, children) },
     '@/components/SitePageShell': { default: React.Fragment },
+    '@/components/homepage/HomepageHeader': { default: () => null },
+    '@/components/homepage/HomepageFooter': { default: () => null },
+    '@/components/freepro/FreeProHero': { default: () => null },
+    '@/components/freepro/FreeProDownload': { default: () => null },
+    '@/components/freepro/FreeProPlanCards': { default: () => null },
+    '@/components/freepro/FreeProFaq': { default: () => null },
+    '@/components/homepage/HomepageCrisis': { default: () => null },
     '@/components/Logo': {}, '@/components/LoginPromptModal': {},
   };
   function load(path) {
