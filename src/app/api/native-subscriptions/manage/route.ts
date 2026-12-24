@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 import { authenticateNativeSubscriptionRequest } from "@/lib/native-subscriptions/auth";
 import { DAD_HEALTH_ANDROID_PACKAGE } from "@/lib/native-subscriptions/config";
 import { nativeSubscriptionErrorResponse } from "@/lib/native-subscriptions/route-response";
-import { getSubscriptionSummary } from "@/lib/native-subscriptions/store";
+import { getSubscriptionSummary, hasUnresolvedPayment } from "@/lib/native-subscriptions/store";
 import { getSiteUrl } from "@/lib/site-url";
 import { getStripe } from "@/lib/stripe/server";
 
@@ -23,9 +23,16 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Subscription unavailable' }, { status: 404 });
     }
     const summary = selected ? null : await getSubscriptionSummary(auth.admin, auth.user.id);
-    const provider = selected?.provider ?? summary?.primaryProvider;
-    const productId = selected?.product_id ?? summary?.productId;
-    if (!provider || (!selected && !summary?.isPro)) {
+    // Recovery can be needed after access has lapsed.
+    const recovery = !selected && !summary?.isPro
+      ? await auth.admin.from("subscription_entitlements").select("provider,product_id,status,current_period_end,auto_renews")
+        .eq("user_id", auth.user.id).order("last_verified_at", { ascending: false, nullsFirst: false })
+      : null;
+    if (recovery?.error) throw recovery.error;
+    const target = recovery?.data?.find(hasUnresolvedPayment) ?? recovery?.data?.[0];
+    const provider = selected?.provider ?? summary?.primaryProvider ?? target?.provider;
+    const productId = selected?.product_id ?? summary?.productId ?? target?.product_id;
+    if (!provider && !summary?.isPro) {
       return NextResponse.json({ error: 'No active subscription was found', code: 'not_subscribed' }, { status: 404 });
     }
     if (provider === "apple") {
@@ -36,13 +43,14 @@ export async function POST(request: Request) {
       if (productId) params.set("sku", productId);
       return NextResponse.json({ url: `https://play.google.com/store/account/subscriptions?${params}` });
     }
-    if (provider === "manual") {
+    if (!provider || provider === "manual") {
       return NextResponse.json(
         { error: "This Pro access is managed by Dad Health", code: "managed_by_dad_health" },
         { status: 400 },
       );
     }
 
+    if (provider !== "stripe") throw new Error("Unknown billing provider");
     const { data: profile, error } = await auth.admin
       .from("user_profile")
       .select("stripe_customer_id")
