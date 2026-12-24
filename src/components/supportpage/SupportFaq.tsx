@@ -7,7 +7,7 @@ import {
 const questions = [
   {
     question: "Is Dad Health free?",
-    answer: "Yes. Free is permanent, not a trial. The score, check-in, breathing, Journal, crisis support and logging are free. Pro is £6.99/month or £49.99/year.",
+    answer: "Eligible members get 7 days free with everything included. After that it is £6.99 a month or £49.99 a year, and you can cancel any time. Crisis support is always free.",
   },
   {
     question: "How do I log a workout that is not in the app?",

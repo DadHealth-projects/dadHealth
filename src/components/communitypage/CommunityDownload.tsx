@@ -14,7 +14,7 @@ export default function CommunityDownload() {
           Join a Circle.
         </h2>
         <p className={`mt-5 ${marketingBodyClass}`}>
-          Full Community access is Free.
+          Every member gets full Community access.
         </p>
         <HomepagePrimaryButton href="/waitlist" className="mt-7">
           Join the waitlist <span aria-hidden="true" className={marketingArrowClass}>→</span>
