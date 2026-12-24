@@ -4,7 +4,7 @@ import { SITE_URL } from "@/lib/marketingMetadata";
 const routes = [
   "",
   "/howitworks",
-  "/free-and-pro",
+  "/pricing",
   "/dad-circles",
   "/about",
   "/waitlist",
