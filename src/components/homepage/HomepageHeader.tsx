@@ -8,7 +8,7 @@ import HomepagePrimaryButton from "@/components/homepage/HomepagePrimaryButton";
 
 const navigation = [
   { label: "How it works", href: "/howitworks" },
-  { label: "Free & Pro", href: "/free-and-pro" },
+  { label: "Pricing", href: "/pricing" },
   { label: "Community", href: "/dad-circles" },
   { label: "Corporate", href: "/business" },
   { label: "About", href: "/about" },
