@@ -27,6 +27,10 @@ function apiHarness() {
   } };
   const { GET } = moduleAt('src/app/api/streaks/route.ts', {
     'next/server': { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    '@/lib/native-subscriptions/store': { canUseMemberFeatures: async () => {
+      if (h.unavailable) throw Error('PRIVATE');
+      return !h.denied;
+    } },
     '@/lib/native-subscriptions/auth': { authenticateNativeSubscriptionRequest: async () =>
       h.signedIn ? { user: { id: 'owner' }, admin } : null },
     '@/lib/streaks/status': { readStreakStatus },
@@ -224,4 +228,13 @@ test('SQL: check-in received before activation but blocked until after is counte
       on conflict(user_id,date) do update set mood_value=excluded.mood_value;`);
     assert.equal(database(`select apply_checkin_streak('${uid}',clock_timestamp())->>'count';`), '5');
   } finally { holder.close(); writer.close(); cleanup(); }
+});
+
+test('membership denial and unavailable verification prevent protected reads', async () => {
+  const h = apiHarness();
+  h.denied = true;
+  assert.equal((await h.get()).status, 403);
+  h.unavailable = true;
+  assert.equal((await h.get()).status, 503);
+  assert.equal(h.calls.length, 0);
 });
