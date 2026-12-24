@@ -6,19 +6,19 @@ import {
 
 const questions = [
   {
-    question: "Is Free really free?",
+    question: "Is Dad Health free?",
     answer:
-      "Yes. Free is permanent, not a trial. It includes the Dad Health Score, current pillar trends, daily check-in, core Mind support, basic workouts, manual logging, Community and three Dad Days searches each month.",
+      "Eligible members get 7 days free with everything included. Crisis support is always free.",
   },
   {
-    question: "What does Pro cost?",
+    question: "What does Dad Health cost?",
     answer:
-      "£6.99/month or £49.99/year. Pro adds deeper history and insights, AI workouts built around your time and equipment, Meal Planner, unlimited Dad Days, reports and one streak freeze each week.",
+      "£6.99/month or £49.99/year. Both billing options include everything in Dad Health. You can cancel any time.",
   },
   {
-    question: "Can my employer give me Pro?",
+    question: "Can my employer provide Dad Health?",
     answer:
-      "Dad Health for Business can provide Pro as a staff benefit. Employers never see an individual dad’s check-ins, mood, Journal, scores or activity logs.",
+      "Dad Health for Business can provide Dad Health as a staff benefit. Employers never see an individual dad’s check-ins, mood, Journal, scores or activity logs.",
   },
 ];
 
