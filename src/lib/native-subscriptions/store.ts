@@ -175,6 +175,21 @@ function databaseBoolean(value: unknown): boolean {
   return value === true || value === 1 || value === "1" || value === "true";
 }
 
+// For formerly Free operations only. The database controls the cutover.
+export async function canUseMemberFeatures(admin: AdminClient, userId: string): Promise<boolean> {
+  const { data, error } = await admin.rpc("member_feature_access", { p_user_id: userId });
+  if (error || typeof data !== "boolean") throw new Error("Membership verification unavailable");
+  return data;
+}
+
+export function hasUnresolvedPayment(item: Pick<SubscriptionEntitlementRow, "status" | "current_period_end" | "auto_renews">) {
+  if (!ACCESS_GRANTING_STATUSES.has(item.status)) {
+    return !["expired", "revoked", "canceled", "incomplete_expired"].includes(item.status);
+  }
+  const end = Date.parse(item.current_period_end ?? "");
+  return !Number.isFinite(end) || (item.auto_renews === true && end <= Date.now());
+}
+
 export async function getSubscriptionSummary(
   admin: AdminClient,
   userId: string,
@@ -198,7 +213,11 @@ export async function getSubscriptionSummary(
   if (entitlementsError) throw entitlementsError;
   if (accessError) throw accessError;
 
-  const entitlements = (rows ?? []) as SubscriptionEntitlementRow[];
+  if (typeof canonicalProAccess !== "boolean" || !Array.isArray(rows)) {
+    throw new Error("Membership verification unavailable");
+  }
+
+  const entitlements = rows as SubscriptionEntitlementRow[];
   const active = entitlements
     .filter((item) => entitlementGrantsAccess(item))
     .sort((left, right) => {
@@ -207,6 +226,7 @@ export async function getSubscriptionSummary(
       return rightEnd - leftEnd;
     });
   const manual = databaseBoolean(profile?.manual_pro_grant);
+  const unresolved = entitlements.some(hasUnresolvedPayment);
   const primary = active[0] ?? null;
   // The database predicate is also used by authoritative streak processing.
   // Keep this server summary as the shared resolver for API and UI consumers.
@@ -220,6 +240,6 @@ export async function getSubscriptionSummary(
     plan: primary?.plan ?? null,
     productId: primary?.product_id ?? null,
     currentPeriodEnd: primary?.current_period_end ?? null,
-    canPurchase: !isPro,
+    canPurchase: !isPro && !unresolved && !manual && !primary,
   };
 }

@@ -14,11 +14,26 @@ type Reservation = {
 const table = "stripe_checkout_reservations";
 const pending = { pending: true } as const;
 
+export function verifyCheckoutOwner(owner: string, session: Stripe.Checkout.Session) {
+  if (
+    session.mode !== "subscription" ||
+    session.client_reference_id !== owner ||
+    session.metadata?.supabase_user_id !== owner
+  ) {
+    throw new Error("Checkout ownership mismatch");
+  }
+  return session;
+}
+
+export function unpublishedAttemptStale(startedAt: string) {
+  return Date.now() - Date.parse(startedAt) >= 60_000;
+}
+
 export async function reserveStripeCheckout(
   admin: Admin,
   stripe: Stripe,
   owner: string,
-  params: Stripe.Checkout.SessionCreateParams & { success_url: string },
+  params: Parameters<Stripe["checkout"]["sessions"]["create"]>[0] & { success_url: string },
   terminalSubscriptions: ReadonlySet<string>,
 ): Promise<{ url: string } | typeof pending> {
   const requestHash = createHash("sha256").update(JSON.stringify(params)).digest("hex");
@@ -51,16 +66,7 @@ export async function reserveStripeCheckout(
     return data as Reservation | null;
   }
 
-  function verify(session: Stripe.Checkout.Session) {
-    if (
-      session.mode !== "subscription" ||
-      session.client_reference_id !== owner ||
-      session.metadata?.supabase_user_id !== owner
-    ) {
-      throw new Error("Checkout ownership mismatch");
-    }
-    return session;
-  }
+  const verify = (session: Stripe.Checkout.Session) => verifyCheckoutOwner(owner, session);
 
   const { error: insertError } = await admin.from(table)
     .upsert(candidate(), {
@@ -112,7 +118,7 @@ export async function reserveStripeCheckout(
     row = next;
   } else {
     // Recover an interrupted creation only if its URL was never published.
-    const stale = Date.now() - Date.parse(row.started_at) >= 60_000;
+    const stale = unpublishedAttemptStale(row.started_at);
 
     if (stale) {
       const next = await replace(row);
