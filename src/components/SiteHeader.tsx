@@ -153,10 +153,10 @@ const SiteHeader = () => {
             </DropdownMenu>
           ) : (
             <Link
-              href="/free-and-pro"
+              href="/pricing"
               className="bg-primary text-primary-foreground font-heading font-bold text-[11px] tracking-wider uppercase px-4 py-2.5 hover:brightness-110 hover:shadow-[0_0_20px_hsl(78,89%,65%,0.3)] transition-all duration-200"
             >
-              VIEW PRO OPTIONS
+              VIEW PRICING
             </Link>
           )}
 
