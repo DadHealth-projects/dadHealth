@@ -20,7 +20,7 @@ export async function GET() {
     const summary = await getSubscriptionSummary(createAdminSupabaseClient(), user.id);
     return NextResponse.json({
       isPro: summary.isPro,
-      isSubscribed: summary.isPro && summary.primaryProvider !== "manual",
+      isSubscribed: summary.isPro && summary.activeProviders.length > 0,
       status: summary.status,
     }, noStore);
   } catch (error) {
