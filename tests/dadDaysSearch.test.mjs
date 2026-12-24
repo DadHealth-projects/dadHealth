@@ -71,10 +71,10 @@ function setup(options={}) {
  })};
  class Anthropic {messages={create:async payload=>{calls++;payloads.push(payload);if(options.providerError)throw options.providerError;return {content:[{type:'text',text:options.text??JSON.stringify([result])}]};}}}
  const mocks={'node:crypto':{randomUUID},'next/server':{NextResponse:{json:(body,init)=>({body,...init})}},'@anthropic-ai/sdk':{default:Anthropic},
- '@/lib/native-subscriptions/store':{getSubscriptionSummary:async()=>{if(options.subscriptionError)throw Error('PRIVATE');return {isPro:options.pro??false};}},
+ '@/lib/native-subscriptions/store':{canUseMemberFeatures:async()=>!options.required,getSubscriptionSummary:async()=>{if(options.subscriptionError)throw Error('PRIVATE');return {isPro:options.pro??false};}},
  '@/utils/supabase/admin':{createAdminSupabaseClient:()=>admin},'@/utils/supabase/server':{createServerSupabaseClient:async()=>({auth:admin.auth})},'@/lib/familyAges':{youngestChildBand:()=>null}};
  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports,require:n=>mocks[n],process:{env:{NEXT_PUBLIC_SUPABASE_URL:'fixture',SUPABASE_SERVICE_ROLE_KEY:'fixture',ANTHROPIC_API_KEY:options.missingKey?undefined:'fixture'}},console:{info:(_tag,data)=>logs.push(data)}});
- return {logs,inserts,payloads,calls:()=>calls,used:()=>used,reservations,post:body=>exports.POST({headers:new Headers({Authorization:'Bearer fixture'}),json:async()=>body})};
+ return {get:()=>exports.GET({headers:new Headers({Authorization:"Bearer fixture"})}),logs,inserts,payloads,calls:()=>calls,used:()=>used,reservations,post:body=>exports.POST({headers:new Headers({Authorization:'Bearer fixture'}),json:async()=>body})};
 }
 test('successful search validates provider records and saves verified owner, not supplied owner',async()=>{const h=setup();const r=await h.post({...input,userId:'other'});assert.equal(r.status,200);assert.equal(r.body.results[0].name,'Park');assert.equal(h.inserts[0].user_id,'owner');assert.match(r.headers['X-Dad-Days-Request-ID'],/^[a-f0-9-]{36}$/);});
 test('invalid/missing age or budget rejects without provider or usage write',async()=>{for(const body of [{...input,childAge:undefined},{...input,childAge:'adult'},{...input,budget:'cheap'},null,{...input,radius:-1}]){const h=setup(),r=await h.post(body);assert.equal(r.status,400);assert.equal(h.calls(),0);assert.equal(h.inserts.length,0);}});
@@ -204,4 +204,17 @@ test('separate hourly limit remains enforced for Free and Pro',async()=>{
   assert.equal(h.inserts.length,0);
   assert.equal(h.reservations.size,0);
  }
+});
+
+test('membership mode blocks allowance and search before quota or provider work', async () => {
+ const h=setup({required:true});
+ assert.equal((await h.get()).status,403);
+ assert.equal((await h.post(input)).status,403);
+ assert.equal(h.calls(),0);
+ assert.equal(h.reservations.size,0);
+ assert.equal(h.used(),0);
+ const member=setup({required:true,pro:true,used:3});
+ assert.equal((await member.post(input)).status,200);
+ assert.equal(member.calls(),1);
+ assert.equal(member.reservations.size,0);
 });

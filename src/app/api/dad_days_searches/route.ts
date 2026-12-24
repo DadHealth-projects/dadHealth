@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import Anthropic from '@anthropic-ai/sdk'
-import { getSubscriptionSummary } from '@/lib/native-subscriptions/store'
+import { canUseMemberFeatures, getSubscriptionSummary } from '@/lib/native-subscriptions/store'
 import { createAdminSupabaseClient } from '@/utils/supabase/admin'
 import { createServerSupabaseClient } from '@/utils/supabase/server'
 import { youngestChildBand } from '@/lib/familyAges'
@@ -77,9 +77,10 @@ export async function GET(req: NextRequest) {
     if (!user) return diagnostic.fail('session_expired', 401)
 
     diagnostic.stage('allowance')
-    const [subscription, countResult, profile] = await Promise.all([
-      getSubscriptionSummary(supabaseAdmin, user.id),
-      supabaseAdmin
+    const { isPro } = await getSubscriptionSummary(supabaseAdmin, user.id)
+    if (!isPro && !await canUseMemberFeatures(supabaseAdmin, user.id)) return diagnostic.fail('membership_required', 403)
+    const [countResult, profile] = await Promise.all([
+      isPro ? null : supabaseAdmin
         .from('dad_day_searches')
         .select('*', { count: 'exact', head: true })
         .eq('user_id', user.id)
@@ -87,14 +88,13 @@ export async function GET(req: NextRequest) {
       supabaseAdmin.from('user_profile').select('kids_ages,custody_pattern').eq('user_id', user.id).maybeSingle(),
     ])
 
-    if (countResult.error) {
+    if (countResult?.error) {
       return diagnostic.fail('allowance_unavailable', 503)
     }
 
-    const isPro = subscription.isPro
     return diagnostic.reply({
       isPro,
-      searchesUsed: isPro ? null : countResult.count ?? 0,
+      searchesUsed: isPro ? null : countResult?.count ?? 0,
       limit: isPro ? null : FREE_SEARCH_LIMIT,
       // A failed/unknown profile read never invents a child age. Search remains usable
       // through an explicit selection; this is not an entitlement field.
@@ -334,7 +334,7 @@ export async function POST(req: NextRequest) {
     }
 
     const isPro = (await getSubscriptionSummary(supabaseAdmin, userId)).isPro
-
+    if (!isPro && !await canUseMemberFeatures(supabaseAdmin, userId)) return diagnostic.fail('membership_required', 403)
 
     if (isPro) {
       searchesUsed = null
