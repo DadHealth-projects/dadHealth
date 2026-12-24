@@ -11,7 +11,7 @@ export default function HowItWorksLogging() {
           Log anything.<br />It all counts.
         </h2>
         <p className="max-w-xl text-[15px] leading-relaxed sm:text-base">
-          You do not have to use Dad Health workouts to score well. Log what you actually did across Mind, Body and Bond for free, including activity from the previous seven days.
+          You do not have to use Dad Health workouts to score well. Log what you actually did across Mind, Body and Bond, including activity from the previous seven days.
         </p>
       </div>
     </section>

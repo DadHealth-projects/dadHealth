@@ -5,7 +5,7 @@ import {
 
 const beliefs = [
   { title: "Built for dads", copy: "Not a generic wellbeing app. Everything is designed around how dads actually live." },
-  { title: "Free is the real thing", copy: "The score, check-in and support are free. Pro makes it personal." },
+  { title: "Built to be used", copy: "One plan with everything in it. Crisis support is always free." },
   { title: "Your data is yours", copy: "Your journal and check-ins stay yours. Always." },
 ];
 
