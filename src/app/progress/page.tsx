@@ -11,6 +11,7 @@ type CurrentScore = {
   body_score: number | null;
   bond_score: number | null;
   total_score: number | null;
+  score_model_version: string;
 };
 
 function displayScore(value: number | null | undefined) {
@@ -25,7 +26,7 @@ export default function ProgressPage() {
       if (!user?.id) return null;
       const { data, error: scoreError } = await supabase
         .from("dad_score_view")
-        .select("mind_score,body_score,bond_score,total_score")
+        .select("mind_score,body_score,bond_score,total_score,score_model_version")
         .eq("user_id", user.id)
         .maybeSingle();
       if (scoreError) throw scoreError;
@@ -75,7 +76,9 @@ export default function ProgressPage() {
                       {displayScore(score?.total_score)}
                     </span>
                     <span className="mt-1 font-heading text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                      out of 100
+                      {score?.score_model_version === "daily_health_70_30_95_v5"
+                        ? score.total_score == null ? "Building your score" : "out of 95"
+                        : "out of 100"}
                     </span>
                   </div>
 
