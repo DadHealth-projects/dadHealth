@@ -32,10 +32,12 @@ function buildWeeklyReport(source: {
   monthWorkouts: number;
   recommendedAction: string | null;
 }) {
+  // Legacy callers require three numeric pillars or a null report.
+  if (source.mindScore == null || source.bodyScore == null || source.bondScore == null) return null;
   const pillars = [
-    { label: "Mind", score: Math.round(source.mindScore ?? 0), change: source.mindWeekChange },
-    { label: "Body", score: Math.round(source.bodyScore ?? 0), change: source.bodyWeekChange },
-    { label: "Bond", score: Math.round(source.bondScore ?? 0), change: source.bondWeekChange },
+    { label: "Mind", score: Math.round(source.mindScore), change: source.mindWeekChange },
+    { label: "Body", score: Math.round(source.bodyScore), change: source.bodyWeekChange },
+    { label: "Bond", score: Math.round(source.bondScore), change: source.bondWeekChange },
   ];
   const moved = pillars.filter((pillar) => pillar.change !== null && Number.isFinite(pillar.change));
   const risen = [...moved].filter((pillar) => (pillar.change ?? 0) > 0).sort((a, b) => (b.change ?? 0) - (a.change ?? 0));
@@ -90,11 +92,14 @@ export async function GET(request: Request) {
       if (error) throw error;
       const rows = data ?? [];
       const latestModelVersion = rows[rows.length - 1]?.score_model_version;
-      const points = rows.filter((point) =>
+      // The mobile history chart requires a numeric total. Keep the current
+      // model identity even when its first week is still incomplete.
+      const scored = rows.filter((point) => point.total_score != null);
+      const points = scored.filter((point) =>
         point.score_model_version === latestModelVersion
           && (point.mind_has_data || point.body_has_data || point.bond_has_data),
       );
-      const historicalPoints = rows.filter((point) =>
+      const historicalPoints = scored.filter((point) =>
         point.score_model_version !== latestModelVersion
           && (point.mind_has_data || point.body_has_data || point.bond_has_data),
       );

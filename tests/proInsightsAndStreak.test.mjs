@@ -1,9 +1,24 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import vm from 'node:vm';
+import ts from 'typescript';
 
 const root = new URL('../', import.meta.url);
 const read = (path) => readFile(new URL(path, root), 'utf8');
+
+test('legacy weekly report distinguishes incomplete scores from a measured zero', async () => {
+  const route = await read('src/app/api/pro/insights/route.ts');
+  const start = route.indexOf('function buildWeeklyReport(');
+  const end = route.indexOf('async function getRequestContext(');
+  assert.ok(start >= 0 && end > start);
+  const build = vm.runInNewContext(ts.transpileModule(route.slice(start,end), {}).outputText + '\nbuildWeeklyReport');
+  const complete = {mindScore:95,bodyScore:0,bondScore:67,mindWeekChange:null,bodyWeekChange:null,bondWeekChange:null};
+  assert.equal(build(complete).pillars[1].score,0);
+  for (const pillar of ['mindScore','bodyScore','bondScore']) {
+    assert.equal(build({...complete,[pillar]:null}),null);
+  }
+});
 
 test('Pro insight endpoint checks the canonical entitlement before returning every derived output', async () => {
   const route = await read('src/app/api/pro/insights/route.ts');
