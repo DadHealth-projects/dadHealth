@@ -21,6 +21,7 @@ export function stripePaidEvidence(
     id?: string;
     status?: string | null;
     amount_paid?: number;
+    billing_reason?: string | null;
     paid_out_of_band?: boolean;
     status_transitions?: { paid_at?: number | null };
     lines?: {
@@ -79,6 +80,8 @@ export function stripePaidEvidence(
     paidAt: new Date(paid * 1000).toISOString(),
     amount: invoice.amount_paid!,
     verified: true,
+    ...(invoice.billing_reason === 'subscription_create' && start && Number.isFinite(start)
+      ? { initialPurchase: true as const } : {}),
     ...(start && Number.isFinite(start)
       ? { servicePeriodStart: new Date(start * 1000).toISOString() }
       : {}),

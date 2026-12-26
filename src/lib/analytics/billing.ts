@@ -4,7 +4,7 @@ import { permittedProperties } from './contract';
 import type { createAdminSupabaseClient } from '@/utils/supabase/admin';
 
 export type BillingConsent = { owner: string; consent: string; secretHash: string; validFrom: string; validUntil: string };
-export type PaidEvidence = { transactionId: string; paidAt: string; amount: number; verified: true; servicePeriodStart?: string };
+export type PaidEvidence = { transactionId: string; paidAt: string; amount: number; verified: true; initialPurchase?: true; servicePeriodStart?: string };
 export type BillingFact = { event: string; key: string; timestamp: string; properties: Record<string,string> };
 /** Inputs must originate in the existing verified provider adapters, never a request body. */
 export function billingFacts(input: SubscriptionEntitlementInput, previous: SubscriptionEntitlementRow | null, paid?: PaidEvidence): BillingFact[] {
@@ -26,6 +26,13 @@ export function billingFacts(input: SubscriptionEntitlementInput, previous: Subs
   // Active/manual access is not payment evidence. A prior verified trial and a
   // positive, verified transaction after its start are both required.
   const trialEnd = previous?.trial_end ?? input.trialEnd;
+  // A first observation alone could be a restore or a renewal.
+  if (paid?.initialPurchase === true && paid.verified && input.status === 'active'
+      && !trialEnd && !input.trialFacts && previous?.status !== 'trialing'
+      && paid.transactionId && paid.transactionId === input.latestTransactionId
+      && Number.isFinite(paid.amount) && paid.amount > 0 && paid.servicePeriodStart
+      && Number.isFinite(Date.parse(paid.servicePeriodStart)) && Date.parse(paid.paidAt) <= Date.parse(at))
+    add('direct_paid', 'initial', paid.paidAt);
   const transitionProven = previous?.status === 'trialing' || (paid?.servicePeriodStart && trialEnd && Date.parse(paid.servicePeriodStart) === Date.parse(trialEnd));
   if (trialEnd && transitionProven && input.status === 'active' && paid?.verified
     && Number.isFinite(paid.amount) && paid.amount > 0 && paid.transactionId === input.latestTransactionId
