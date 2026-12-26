@@ -65,6 +65,14 @@ export async function POST(request: Request) {
     // verified. Use the verification start time so delayed notifications
     // cannot make a fresh API snapshot look older than the stored snapshot.
     entitlement.lastVerifiedAt = verificationStartedAt;
+    const paid = entitlement.verifiedPayment;
+    // SUBSCRIPTION_PURCHASED may arrive after a renewal. Match the first period.
+    if (data.subscriptionNotification?.notificationType === 4 && !purchase.linkedPurchaseToken
+        && purchase.lineItems?.length === 1 && !purchase.lineItems[0].offerDetails?.offerId
+        && !purchase.lineItems[0].offerPhase?.freeTrial && paid?.servicePeriodStart && purchase.startTime
+        && Date.parse(paid.servicePeriodStart) === Date.parse(purchase.startTime)) {
+      paid.initialPurchase = true;
+    }
     await upsertSubscriptionEntitlement(admin, entitlement);
     if (purchase.acknowledgementState === "ACKNOWLEDGEMENT_STATE_PENDING") {
       await acknowledgeGooglePurchase(purchaseToken, entitlement.productId!);

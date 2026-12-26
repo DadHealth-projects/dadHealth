@@ -53,15 +53,22 @@ export async function POST(request: Request) {
     const signedAt = (verified.notification as typeof verified.notification & { signedDate?: number }).signedDate;
     if (typeof signedAt !== 'number' || !Number.isFinite(signedAt) || signedAt <= 0) throw new Error('Apple signing date missing');
     const providerUpdatedAt = new Date(signedAt).toISOString();
+    const entitlement = appleEntitlementInput(
+      userId,
+      { transaction: verified.transaction, environment: verified.environment },
+      verified.renewal,
+      verified.notification.data?.status,
+      providerUpdatedAt,
+    );
+    if (entitlement.verifiedPayment && verified.notification.notificationType === 'SUBSCRIBED'
+        && verified.notification.subtype === 'INITIAL_BUY'
+        && verified.transaction.transactionId === verified.transaction.originalTransactionId
+        && !verified.transaction.offerType && !verified.transaction.isUpgraded) {
+      entitlement.verifiedPayment.initialPurchase = true;
+    }
     await upsertSubscriptionEntitlement(
       admin,
-      { ...appleEntitlementInput(
-        userId,
-        { transaction: verified.transaction, environment: verified.environment },
-        verified.renewal,
-        verified.notification.data?.status,
-        providerUpdatedAt,
-      ),
+      { ...entitlement,
         ...(existing ? {
           providerAccountId: existing.provider_account_id ?? userId,
         } : {}),
