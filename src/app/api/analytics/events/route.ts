@@ -11,7 +11,7 @@ export async function POST(request: Request) {
     const admin=createAdminSupabaseClient();
     stage = 'validation';
     const body=await limitedBody(request);
-    if (['grant','renew','withdraw','capture'].includes(body?.action)) action = body.action;
+    if (['grant','renew','withdraw','capture','registration'].includes(body?.action)) action = body.action;
     stage = 'rate_limit';
     await rateLimit(admin,request,body);
     stage = 'rollout';

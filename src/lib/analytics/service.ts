@@ -29,6 +29,16 @@ export async function limitedBody(request: Request) {
 export async function ingest(admin: Admin, value: unknown, verifiedOwner: string | null) {
   if (!value || typeof value!=='object' || Array.isArray(value)) throw new AnalyticsError('invalid_payload',400);
   const b=value as Record<string,unknown>;
+  if (b.action==='registration') {
+    if (!uuid(verifiedOwner) || b.owner!==verifiedOwner) throw new AnalyticsError('owner_mismatch',403);
+    if (!uuid(b.consent) || typeof b.secret!=='string' || !/^[a-f0-9-]{72}$/i.test(b.secret)
+        || Object.keys(b).some(k=>!['action','owner','consent','secret'].includes(k))) throw new AnalyticsError('invalid_payload',400);
+    const result=await admin.rpc('record_confirmed_registration',{
+      p_owner:verifiedOwner,p_consent:b.consent,p_hash:hash(b.secret),
+    });
+    if (result.error || result.data!==true) throw new AnalyticsError('storage_unavailable');
+    return {accepted:true};
+  }
   if (b.action==='grant' || b.action==='renew') {
     if (b.owner!==verifiedOwner || !(b.owner===null || uuid(b.owner))) throw new AnalyticsError('owner_mismatch',403);
     const allowed=b.action==='grant'?['action','owner']:['action','owner','consent','secret'];
@@ -62,7 +72,7 @@ export async function rateLimit(
   }
 
   const value = body as Record<string, unknown>;
-  if (!['capture','withdraw','grant','renew'].includes(String(value.action))) {
+  if (!['capture','withdraw','grant','renew','registration'].includes(String(value.action))) {
     throw new AnalyticsError('invalid_payload', 400);
   }
 
