@@ -403,7 +403,7 @@ async function appleHandlerHarness(){
  h.route=await load('src/app/api/native-subscriptions/notifications/apple/route.ts',{
  'next/server':{NextResponse:{json:(body,options={})=>({body,status:options.status??200})}},
  '@/lib/native-subscriptions/cancellation':cancellation,
- '@/lib/native-subscriptions/apple':{verifyAppleNotification:async()=>h.verified,appleEntitlementInput:(owner,verified,renewal,status,lastVerifiedAt)=>({userId:owner,lastVerifiedAt,status:verified.transaction.revocationDate?'revoked':'active'})},
+ '@/lib/native-subscriptions/apple':{verifyAppleNotification:async()=>h.verified,appleEntitlementInput:(owner,verified,renewal,status,lastVerifiedAt)=>({userId:owner,lastVerifiedAt,verifiedPayment:h.paid,status:verified.transaction.revocationDate?'revoked':'active'})},
  '@/lib/native-subscriptions/provider-events':{claimProviderEvent:async()=>h.duplicate?null:'claim',completeProviderEvent:async()=>h.completed++,failProviderEvent:async()=>h.failed++},
  '@/lib/native-subscriptions/store':{findSubscriptionEntitlement:async()=>h.existing,upsertSubscriptionEntitlement:async(admin,input)=>{if(h.writeError)throw h.writeError;h.writes.push(input);}},
  '@/utils/supabase/admin':{createAdminSupabaseClient:()=>({})}});
@@ -607,4 +607,35 @@ test('Apple notification rejects new subscription without account token',async()
   delete h.verified.transaction.appAccountToken;
   assert.equal((await h.call()).status,500);
   assert.equal(h.writes.length,0);
+});
+test('Apple direct paid marker requires initial subscribed notification and original transaction',async()=>{
+ for(const mode of ['initial','renewal','offer','other']){
+  const h=await appleHandlerHarness();
+  h.paid={verified:true};
+  Object.assign(h.verified.notification,{notificationType:'SUBSCRIBED',subtype:mode==='other'?'RESUBSCRIBE':'INITIAL_BUY'});
+  if(mode!=='renewal')h.verified.transaction.transactionId='original';
+  if(mode==='offer')h.verified.transaction.offerType=1;
+  await h.call();
+  assert.equal(h.writes[0].verifiedPayment.initialPurchase,mode==='initial'?true:undefined);
+ }
+});
+test('Google direct paid marker excludes linked tokens, offers, late renewals and non-purchase notifications',async()=>{
+ const {load}=await cancellationModules();
+ for(const mode of ['initial','linked','offer','later','other']){
+  let saved;
+  const purchase={startTime:'2026-12-01T00:00:00Z',lineItems:[{offerDetails:{offerId:mode==='offer'?'trial':undefined}}],
+   linkedPurchaseToken:mode==='linked'?'old':undefined};
+  const route=await load('src/app/api/native-subscriptions/notifications/google/route.ts',{
+   'next/server':{NextResponse:{json:body=>body}},
+   '@/lib/native-subscriptions/config':{DAD_HEALTH_ANDROID_PACKAGE:'fixture'},
+   '@/lib/native-subscriptions/google':{verifyGoogleRtdnIdentity:async()=>{},verifyGooglePurchase:async()=>purchase,
+     googleEntitlementInput:()=>({verifiedPayment:{servicePeriodStart:mode==='later'?'2026-12-08T00:00:00Z':purchase.startTime}})},
+   '@/lib/native-subscriptions/provider-events':{claimProviderEvent:async()=>'claim',completeProviderEvent:async()=>{}},
+   '@/lib/native-subscriptions/store':{findSubscriptionEntitlement:async()=>({user_id:'owner'}),upsertSubscriptionEntitlement:async(_,input)=>{saved=input;}},
+   '@/utils/supabase/admin':{createAdminSupabaseClient:()=>({})},
+  });
+  const data=Buffer.from(JSON.stringify({packageName:'fixture',subscriptionNotification:{notificationType:mode==='other'?2:4,purchaseToken:'fixture'}})).toString('base64');
+  await route.POST({headers:new Headers(),json:async()=>({message:{data,messageId:'fixture'}})});
+  assert.equal(saved.verifiedPayment.initialPurchase,mode==='initial'?true:undefined);
+ }
 });
