@@ -14,9 +14,11 @@ interface GoogleLineItem {
   productId?: string;
   expiryTime?: string;
   latestSuccessfulOrderId?: string;
+  itemReplacement?: { productId?: string };
+  deferredItemReplacement?: { productId?: string };
   autoRenewingPlan?: { autoRenewEnabled?: boolean };
   offerDetails?: { basePlanId?: string; offerId?: string };
-  offerPhase?: { freeTrial?: Record<string, never> };
+  offerPhase?: { freeTrial?: Record<string, never>; basePrice?: Record<string, never> };
 }
 
 export interface GoogleSubscriptionPurchase {
@@ -89,7 +91,17 @@ export async function verifyGooglePurchase(purchaseToken: string): Promise<Googl
   return response.data;
 }
 
-export async function acknowledgeGooglePurchase(
+const acknowledgements = new Map<string, Promise<void>>();
+
+export function acknowledgeGooglePurchase(purchaseToken: string, productId: string): Promise<void> {
+  const pending = acknowledgements.get(purchaseToken);
+  if (pending) return pending;
+  const work = sendAcknowledgement(purchaseToken, productId).finally(() => acknowledgements.delete(purchaseToken));
+  acknowledgements.set(purchaseToken, work);
+  return work;
+}
+
+async function sendAcknowledgement(
   purchaseToken: string,
   productId: string,
 ): Promise<void> {
@@ -103,6 +115,12 @@ export async function acknowledgeGooglePurchase(
     method: "POST",
     data: {},
   });
+}
+
+export function googlePurchaseCompleted(purchase: GoogleSubscriptionPurchase): boolean {
+  return purchase.subscriptionState === "SUBSCRIPTION_STATE_ACTIVE"
+    || purchase.subscriptionState === "SUBSCRIPTION_STATE_IN_GRACE_PERIOD"
+    || purchase.subscriptionState === "SUBSCRIPTION_STATE_CANCELED";
 }
 
 function googleStatus(state: string | undefined, expiryTime: string | undefined, trialing: boolean): string {
@@ -121,9 +139,13 @@ function googleStatus(state: string | undefined, expiryTime: string | undefined,
     case "SUBSCRIPTION_STATE_EXPIRED":
       return "expired";
     case "SUBSCRIPTION_STATE_CANCELED":
+      if (trialing && Number.isFinite(expiry) && expiry > now) return "trialing";
       return Number.isFinite(expiry) && expiry > now ? "active" : "canceled";
+    case "SUBSCRIPTION_STATE_PENDING_PURCHASE_CANCELED":
+      return "canceled";
+    case "SUBSCRIPTION_STATE_UNSPECIFIED":
     default:
-      return Number.isFinite(expiry) && expiry > now ? (trialing ? "trialing" : "active") : "expired";
+      return "unknown";
   }
 }
 
@@ -134,19 +156,33 @@ export function googleEntitlementInput(
 ): SubscriptionEntitlementInput {
   const lineItem = purchase.lineItems?.reduce<GoogleLineItem | null>((latest, item) => {
     if (!latest) return item;
-    return Date.parse(item.expiryTime ?? "") > Date.parse(latest.expiryTime ?? "") ? item : latest;
+    // Deferred plans have no expiry until the first renewal.
+    return Date.parse(item.expiryTime ?? "") > (Date.parse(latest.expiryTime ?? "") || 0) ? item : latest;
   }, null);
   if (!lineItem?.productId || !lineItem.offerDetails?.basePlanId) {
     throw new Error("Google Play subscription is incomplete");
   }
   const plan = requireKnownGooglePlan(lineItem.productId, lineItem.offerDetails.basePlanId);
-  const trialing = isKnownGoogleTrialOffer(lineItem.offerDetails.offerId);
+  const phase = lineItem.offerPhase;
+  const trialing = Boolean(phase?.freeTrial && Object.keys(phase).length === 1
+    && isKnownGoogleTrialOffer(plan, lineItem.offerDetails.offerId));
   const status = googleStatus(purchase.subscriptionState, lineItem.expiryTime, trialing);
+  const cancelled = purchase.subscriptionState === "SUBSCRIPTION_STATE_CANCELED";
+  // A late first observation must prove the new item actually replaced the
+  // previous one. A linked token can also describe an unfinished purchase.
+  const googleReplacementEffective = Boolean(purchase.linkedPurchaseToken
+    && ["SUBSCRIPTION_STATE_ON_HOLD", "SUBSCRIPTION_STATE_PAUSED", "SUBSCRIPTION_STATE_EXPIRED",
+      "SUBSCRIPTION_STATE_CANCELED"].includes(purchase.subscriptionState ?? "")
+    && lineItem.itemReplacement?.productId === lineItem.productId && !lineItem.deferredItemReplacement
+    && lineItem.latestSuccessfulOrderId && Date.parse(purchase.startTime ?? "") <= Date.now()
+    && Number.isFinite(Date.parse(lineItem.expiryTime ?? "")));
 
   return {
     userId,
-    verifiedPayment: purchase.verifiedPayment,
-    ...(status==='trialing' && lineItem.offerPhase?.freeTrial && purchase.startTime && lineItem.expiryTime && Date.parse(purchase.startTime)<Date.parse(lineItem.expiryTime) ? {
+    googleLinkedToken: purchase.linkedPurchaseToken,
+    googleReplacementEffective,
+    verifiedPayment: phase?.basePrice && Object.keys(phase).length === 1 ? purchase.verifiedPayment : undefined,
+    ...(!cancelled && !purchase.linkedPurchaseToken && status==='trialing' && purchase.startTime && lineItem.expiryTime && Date.parse(purchase.startTime)<Date.parse(lineItem.expiryTime) ? {
       trialFacts:{transactionId:lineItem.latestSuccessfulOrderId ?? purchase.latestOrderId ?? purchaseToken,startedAt:purchase.startTime,endsAt:lineItem.expiryTime},
     } : {}),
     provider: "google",
@@ -158,7 +194,7 @@ export function googleEntitlementInput(
     status,
     currentPeriodEnd: lineItem.expiryTime ?? null,
     trialEnd: status === "trialing" ? lineItem.expiryTime ?? null : null,
-    autoRenews: lineItem.autoRenewingPlan?.autoRenewEnabled ?? false,
+    autoRenews: !cancelled && (lineItem.autoRenewingPlan?.autoRenewEnabled ?? false),
     environment: purchase.testPurchase ? "test" : "production",
     lastVerifiedAt: new Date().toISOString(),
   };

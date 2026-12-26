@@ -60,8 +60,8 @@ export function requireKnownGooglePlan(
   throw new Error("Unexpected Google Play base plan");
 }
 
-export function isKnownGoogleTrialOffer(offerId: string | null | undefined): boolean {
+export function isKnownGoogleTrialOffer(plan: SubscriptionPlan, offerId: string | null | undefined): boolean {
   if (!offerId) return false;
   const config = requireGoogleProductConfig();
-  return offerId === config.monthlyTrialOfferId || offerId === config.annualTrialOfferId;
+  return offerId === (plan === "monthly" ? config.monthlyTrialOfferId : config.annualTrialOfferId);
 }

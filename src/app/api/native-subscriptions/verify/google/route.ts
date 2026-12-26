@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { authenticateNativeSubscriptionRequest } from "@/lib/native-subscriptions/auth";
-import { acknowledgeGooglePurchase, googleAccountReference, googleEntitlementInput, verifyGooglePurchase } from "@/lib/native-subscriptions/google";
+import { acknowledgeGooglePurchase, googlePurchaseCompleted, googleAccountReference, googleEntitlementInput, verifyGooglePurchase } from "@/lib/native-subscriptions/google";
 import { consumeSubscriptionVerificationAttempt } from "@/lib/native-subscriptions/rate-limit";
 import { nativeSubscriptionErrorResponse } from "@/lib/native-subscriptions/route-response";
 import { findSubscriptionEntitlement, getSubscriptionSummary, upsertSubscriptionEntitlement } from "@/lib/native-subscriptions/store";
@@ -32,8 +32,9 @@ export async function POST(request: Request) {
     }
     const entitlement = googleEntitlementInput(auth.user.id, body.purchaseToken, purchase);
     entitlement.lastVerifiedAt = verificationStartedAt;
-    await upsertSubscriptionEntitlement(auth.admin, entitlement);
-    if (purchase.acknowledgementState === "ACKNOWLEDGEMENT_STATE_PENDING") {
+    const saved = await upsertSubscriptionEntitlement(auth.admin, entitlement);
+    if (saved && purchase.acknowledgementState === "ACKNOWLEDGEMENT_STATE_PENDING"
+      && googlePurchaseCompleted(purchase) && Date.parse(entitlement.currentPeriodEnd ?? "") > Date.now()) {
       await acknowledgeGooglePurchase(body.purchaseToken, entitlement.productId!);
     }
     return NextResponse.json({ ok: true, summary: await getSubscriptionSummary(auth.admin, auth.user.id) });

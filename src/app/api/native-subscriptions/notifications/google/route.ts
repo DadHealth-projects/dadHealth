@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { DAD_HEALTH_ANDROID_PACKAGE } from "@/lib/native-subscriptions/config";
-import { acknowledgeGooglePurchase, googleEntitlementInput, verifyGooglePurchase, verifyGoogleRtdnIdentity } from "@/lib/native-subscriptions/google";
+import { acknowledgeGooglePurchase, googlePurchaseCompleted, googleEntitlementInput, verifyGooglePurchase, verifyGoogleRtdnIdentity } from "@/lib/native-subscriptions/google";
 import { claimProviderEvent, completeProviderEvent, failProviderEvent } from "@/lib/native-subscriptions/provider-events";
 import { findGoogleAccountOwner, findSubscriptionEntitlement, upsertSubscriptionEntitlement } from "@/lib/native-subscriptions/store";
 import { createAdminSupabaseClient } from "@/utils/supabase/admin";
@@ -73,8 +73,9 @@ export async function POST(request: Request) {
         && Date.parse(paid.servicePeriodStart) === Date.parse(purchase.startTime)) {
       paid.initialPurchase = true;
     }
-    await upsertSubscriptionEntitlement(admin, entitlement);
-    if (purchase.acknowledgementState === "ACKNOWLEDGEMENT_STATE_PENDING") {
+    const saved = await upsertSubscriptionEntitlement(admin, entitlement);
+    if (saved && purchase.acknowledgementState === "ACKNOWLEDGEMENT_STATE_PENDING"
+      && googlePurchaseCompleted(purchase) && Date.parse(entitlement.currentPeriodEnd ?? "") > Date.now()) {
       await acknowledgeGooglePurchase(purchaseToken, entitlement.productId!);
     }
     await completeProviderEvent(admin, claimId);

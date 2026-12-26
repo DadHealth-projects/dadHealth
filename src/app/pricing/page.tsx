@@ -168,7 +168,8 @@ export default function PricingPage() {
               <>
                 <p className="font-heading text-xl font-extrabold uppercase">Choose billing period</p>
                 <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-                  Checkout is handled securely by Stripe. Sign in is required before continuing.
+                  Eligible new subscribers get 7 days free. Otherwise, payment is due today. Your plan renews automatically until you cancel.
+                  {" "}<a className="underline" href="/terms">Terms</a> · <a className="underline" href="/privacy">Privacy</a>
                 </p>
                 <div className="mt-6 grid gap-3 sm:grid-cols-2">
                   <LimeButton type="button" full onClick={startAnnualCheckout}>

@@ -40,7 +40,7 @@ async function render(t, search = '', sync = async () => failure(), status = asy
     '@/components/freepro/FreeProPlanCards': { default: () => null },
     '@/components/freepro/FreeProFaq': { default: () => null },
     '@/components/homepage/HomepageCrisis': { default: () => null },
-    '@/components/Logo': {}, '@/components/LoginPromptModal': {},
+    '@/components/Logo': { default: () => null }, '@/components/LoginPromptModal': {},
   };
   function load(path) {
     const source = readFileSync(new URL('../src/' + path, import.meta.url), 'utf8');
@@ -79,6 +79,21 @@ async function render(t, search = '', sync = async () => failure(), status = asy
 }
 
 const success = '?checkout=success&session_id=cs_example';
+
+test('annual paywall leads with the full annual charge and both plans remain selectable', async t => {
+  const h = await render(t, '', () => { throw Error('unexpected checkout'); });
+  await act(async () => h.membership.showPaywall('Membership'));
+  const amount = document.querySelector('[class*="text-[48px]"]');
+  assert.equal(amount?.textContent,'£49.99');
+  assert.match(h.text(),/PER YEAR/);
+  assert.match(h.text(),/Eligible new subscribers get 7 days free/);
+  assert.ok(document.querySelector('a[href="/terms"]'));
+  assert.ok(document.querySelector('a[href="/privacy"]'));
+  const monthly = Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()==='MONTHLY');
+  assert.ok(monthly);
+  await act(async () => monthly.click());
+  assert.equal(amount.textContent,'£6.99');
+});
 
 test('checkout waits for session verification and current Pro access, including a no-charge trial', async t => {
   let confirm, unlock;

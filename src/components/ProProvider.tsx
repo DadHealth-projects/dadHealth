@@ -206,7 +206,7 @@ const PaywallModal = ({ featureName, onClose, onStartCheckout }: PaywallModalPro
         </p>
 
         <p className="text-sm text-muted-foreground mb-6">
-          Upgrade to Dad Health Pro to unlock this and everything below.
+          Monthly and annual membership include the same features.
         </p>
 
         <div className="flex bg-white/5 border border-border p-1 gap-1 mb-6">
@@ -236,10 +236,10 @@ const PaywallModal = ({ featureName, onClose, onStartCheckout }: PaywallModalPro
 
         <div className="text-center mb-6">
           <div className="font-heading text-[48px] font-extrabold text-primary leading-none">
-            {plan === "annual" ? "£4.17" : "£6.99"}
+            {plan === "annual" ? "£49.99" : "£6.99"}
           </div>
           <div className="font-heading text-xs font-bold tracking-wider uppercase text-muted-foreground mt-1">
-            {plan === "annual" ? "PER MONTH · BILLED £49.99/YEAR" : "PER MONTH"}
+            {plan === "annual" ? "PER YEAR" : "PER MONTH"}
           </div>
         </div>
 
@@ -247,7 +247,8 @@ const PaywallModal = ({ featureName, onClose, onStartCheckout }: PaywallModalPro
           START {plan === "annual" ? "ANNUAL" : "MONTHLY"} PLAN &rarr;
         </LimeButton>
         <p className="text-[11px] text-muted-foreground text-center mt-2">
-          Eligible new subscribers get 7 days free, then pay automatically unless cancelled. Returning subscribers pay today. Payment details required.
+          Eligible new subscribers get 7 days free. Otherwise, payment is due today. Your plan renews automatically until you cancel.
+          {" "}<a className="underline" href="/terms">Terms</a> · <a className="underline" href="/privacy">Privacy</a>
         </p>
 
         <button
@@ -311,7 +312,7 @@ export const ProGate = ({ children, featureName, lockMessage }: ProGateProps) =>
         <LoginPromptModal
           onClose={() => setShowLoginPrompt(false)}
           onLogin={openAuthModal}
-          message="Sign in or create a free account to access this feature."
+          message="Sign in or create an account to view membership options."
         />
       )}
     </>

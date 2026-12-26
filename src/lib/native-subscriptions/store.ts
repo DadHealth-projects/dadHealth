@@ -16,12 +16,18 @@ export class SubscriptionOwnershipError extends Error {
 export async function upsertSubscriptionEntitlement(
   admin: AdminClient,
   input: SubscriptionEntitlementInput,
-): Promise<string> {
+): Promise<string | null> {
   if (await privacyOwnerRemoved(admin, input.userId, input.provider, input.providerSubscriptionId)) throw new RemovedPrivacyOwnerError();
+  const linked = input.provider === 'google' ? input.googleLinkedToken : undefined;
+  if (linked && await privacyOwnerRemoved(admin, input.userId, 'google', linked, input.providerAccountId)) {
+    throw new RemovedPrivacyOwnerError();
+  }
   if (ACCESS_GRANTING_STATUSES.has(input.status) && !input.currentPeriodEnd) {
     throw new Error("Verified subscription expiry is required for Pro access");
   }
   const snapshot = {
+    ...(linked ? { p_google_linked_token: linked } : {}),
+    ...(linked && input.googleReplacementEffective ? { p_google_replacement_effective: true } : {}),
     p_user_id: input.userId,
     p_provider: input.provider,
     p_provider_subscription_id: input.providerSubscriptionId,
@@ -56,6 +62,7 @@ export async function upsertSubscriptionEntitlement(
     throw error;
   }
   if (typeof data !== "string") throw new Error("Subscription entitlement was not saved");
+  if (transition.ignored) return null;
   // Day-5 trial notice evidence: verified Apple and Google Play trials (migration 20261125100000).
   if ((input.provider === 'apple' || input.provider === 'google') && input.trialFacts) {
     // Notification evidence cannot turn an accepted purchase/restore into failure.
