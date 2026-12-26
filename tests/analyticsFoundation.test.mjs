@@ -364,3 +364,157 @@ test('either pending project allows the other to progress without completing era
     assert.equal(await run(), true);
   }
 });
+function browser() {
+ const rows=new Map(),calls=[],listeners={},api={};
+ const window={localStorage:{getItem:k=>rows.get(k)??null,setItem:(k,v)=>rows.set(k,v),removeItem:k=>rows.delete(k)},
+  location:{hostname:'fixture.invalid',pathname:'/',reload(){window.reloaded=true;}},addEventListener:(key,fn)=>listeners[key]=fn};
+ const boot=()=>{
+  const exports={};
+  vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/analytics.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{
+   exports,require:()=>contract,window,document:{cookie:''},process:{env:{NEXT_PUBLIC_ANALYTICS_ENABLED:'true'}},crypto:require('node:crypto'),AbortController,AbortSignal,setTimeout,clearTimeout,
+   fetch:async(_,init)=>{
+    const b=JSON.parse(init.body);calls.push(b);
+    if(b.action==='registration'&&api.offline)throw Error('lost acknowledgement');
+    return Response.json(b.action==='grant'?{owner:b.owner,consent,secret:id+consent,expiresAt:new Date(Date.now()+30*86400000).toISOString()}:{accepted:true,withdrawn:true});
+   },
+  });
+  return exports;
+ };
+ return Object.assign(api,{rows,calls,listeners,window,boot,registrations:()=>calls.filter(c=>c.action==='registration')});
+}
+const settleBrowser=()=>new Promise(r=>setImmediate(r));
+test('new signup waits for matching session and original consent, survives restart and acknowledgement loss',async()=>{
+ const h=browser(),web=h.boot();
+ h.rows.set(web.ANALYTICS_CONSENT_KEY,'granted');web.initAnalytics(true);await settleBrowser();
+ web.rememberRegistration({id:owner,identities:[]});
+ web.identifyAnalyticsUser(owner);await settleBrowser();assert.equal(h.registrations().length,0);
+ web.resetAnalyticsUser();
+ web.rememberRegistration({id:owner,identities:[{}]});
+ assert.equal(h.registrations().length,0);
+ const next=h.boot();next.initAnalytics();h.offline=true;
+ next.identifyAnalyticsUser(owner);next.identifyAnalyticsUser(owner);await settleBrowser();
+ assert.equal(h.registrations().length,1);
+ h.offline=false;h.listeners.online();await settleBrowser();
+ assert.deepEqual(h.registrations()[0],h.registrations()[1]);
+ assert.deepEqual(Object.keys(h.registrations()[0]).sort(),['action','consent','owner','secret']);
+ next.identifyAnalyticsUser(owner);await settleBrowser();assert.equal(h.registrations().length,2);
+});
+test('no signup from ordinary login, switched account or withdrawal',async()=>{
+ for(const mode of ['login','switch','withdraw','denied']){
+  const h=browser(),web=h.boot();
+  if(mode!=='denied')h.rows.set(web.ANALYTICS_CONSENT_KEY,'granted');
+  web.initAnalytics(true);await settleBrowser();
+  if(mode!=='login')web.rememberRegistration({id:owner,identities:[{}]});
+  if(mode==='withdraw')web.withdrawAnalyticsConsent();
+  web.identifyAnalyticsUser(mode==='switch'?id:owner);await settleBrowser();
+  assert.equal(h.registrations().length,0);
+ }
+});
+test('cross-tab rejection aborts consent and requests a reload for already started GTM',async()=>{
+ const h=browser(),web=h.boot();h.rows.set(web.ANALYTICS_CONSENT_KEY,'granted');
+ web.initAnalytics(true);await settleBrowser();
+ h.window.dataLayer=[{event:'gtm.js'}];
+ h.rows.set(web.ANALYTICS_CONSENT_KEY,'denied');
+ h.listeners.storage({key:web.ANALYTICS_CONSENT_KEY,newValue:'denied'});
+ web.trackEvent('app_opened');await settleBrowser();
+ assert.equal(h.window.reloaded,true);
+ assert.ok(h.calls.some(c=>c.action==='withdraw'));
+ assert.ok(!h.calls.some(c=>c.event?.event==='app_opened'));
+});
+test('sensitive routes and credential-bearing URLs never start optional analytics',async()=>{
+ for(const url of [{pathname:'/auth/callback'},{pathname:'/privacy-request/confirm'},{pathname:'/privacy-request'},{search:'?code=fixture'},{hash:'#access_token=fixture'},{search:'?email=fixture'}]){
+  const h=browser(),web=h.boot();Object.assign(h.window.location,url);
+  h.rows.set(web.ANALYTICS_CONSENT_KEY,'granted');web.initAnalytics(true);await settleBrowser();
+  assert.equal(h.calls.length,0);
+ }
+});
+test('consent from a second tab updates the active page without issuing a second grant',async()=>{
+ const h=browser(),web=h.boot(),exports={},effects=[],state=[],scripts=[];
+ const document={createElement:()=>({}),head:{appendChild:s=>scripts.push(s)},getElementById:id=>scripts.find(s=>s.id===id)};
+ h.window.removeEventListener=key=>delete h.listeners[key];
+ let i=0;
+ const react={useRef:()=>({}),useEffect:fn=>effects.push(fn),useState:initial=>{
+   const index=i++;state[index]??=initial;return [state[index],v=>{state[index]=v;}];
+ }};
+ const jsx=(type,props)=>({type,props});
+ vm.runInNewContext(ts.transpileModule(readFileSync('src/components/analytics/AnalyticsConsent.tsx','utf8'),{
+  compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2020}}).outputText,{
+   exports,window:h.window,document,require:name=>name==='next/navigation'?{usePathname:()=>h.window.location.pathname,useSearchParams:()=>h.window.location.search}:name==='react'?react:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='@/lib/analytics'?web:{default:name},
+ });
+ const render=()=>{i=0;return exports.default().props.children[0];};
+ render();effects.splice(0).forEach(fn=>fn());await settleBrowser();
+ assert.equal(render(),false);
+ h.rows.set(web.ANALYTICS_CONSENT_KEY,'granted');
+ h.listeners.storage({key:web.ANALYTICS_CONSENT_KEY,newValue:'granted'});await settleBrowser();
+ const slot=render();
+ assert.ok(slot);
+ h.window.location.search='?code=fixture';
+ const child=slot.props.children;
+ const runEffect=()=>{effects.length=0;child.type();return effects[0]();};
+ let cleanup=runEffect();
+ assert.equal(scripts.length,0,'deferred bootstrap must recheck the current URL');
+ cleanup();
+ h.window.location.search='';
+ h.rows.set(web.ANALYTICS_CONSENT_KEY,'denied');
+ cleanup=runEffect();assert.equal(scripts.length,0);cleanup();
+ h.rows.set(web.ANALYTICS_CONSENT_KEY,'granted');
+ h.window.location.hash='#access_token=fixture';
+ cleanup=runEffect();assert.equal(scripts.length,0);
+ h.window.location.hash='';h.listeners.hashchange();cleanup();
+ assert.equal(scripts[0].id,'gtm-script');
+ assert.equal(scripts[0].referrerPolicy,'no-referrer');
+ for(const path of ['/auth','/auth/reset-password','/privacy-request/confirm','/admin','/','/']){
+  h.window.location.pathname=path;runEffect()();
+ }
+ assert.equal(scripts.length,1);
+ assert.equal(h.window.dataLayer.filter(entry=>entry.event==='gtm.js').length,1);
+ assert.equal(h.window.reloaded,undefined,'do not interrupt an active form for a grant');
+ assert.equal(h.calls.length,0);
+});
+test('a session restored on an auth callback waits for a clean page, logout retires the pending owner',async()=>{
+ const h=browser(),web=h.boot();
+ h.rows.set(web.ANALYTICS_CONSENT_KEY,'granted');web.initAnalytics(true);await settleBrowser();
+ web.rememberRegistration({id:owner,identities:[{}]});
+ h.window.location.pathname='/auth/callback';
+ web.identifyAnalyticsUser(owner);await settleBrowser();
+ assert.equal(h.registrations().length,0);
+ h.window.location.pathname='/';h.offline=true;web.initAnalytics();await settleBrowser();
+ assert.equal(h.registrations().length,1);
+ web.resetAnalyticsUser();web.identifyAnalyticsUser(owner);await settleBrowser();
+ assert.equal(h.registrations().length,1);
+});
+test('campaigns allow attribution but reject sensitive, malformed and nested values',()=>{
+ const h=browser(),web=h.boot();
+ for(const value of ['fixture%40example.invalid','%3Fcode%3Dfixture','%2540','bad%','%FF','%0A','https%3A%2F%2Fexample.invalid','example.invalid','127.0.0.1','aabbccdd-1234-4567-8123-0123456789ab','access_token-fixture','Bearer+fixture','api_key_fixture','password%3Dfixture','sk_live_12345678901234567890']){
+  for(const key of ['source','campaign']){
+   h.window.location.search='?utm_'+key+'='+value;
+   assert.equal(web.analyticsPageAllowed(),false,value);
+  }
+ }
+ for(const search of ['?utm_source=Newsletter&utm_medium=email&utm_campaign=Winter+2026','?utm_content=hero_v1.2&utm_term=dad%20health','?utm_campaign=caf%C3%A9']){
+  h.window.location.search=search;
+  assert.equal(web.analyticsPageAllowed(),true,search);
+ }
+});
+test('already started GTM does not bypass application event filtering during navigation or back',async()=>{
+ const h=browser(),web=h.boot();
+ h.rows.set(web.ANALYTICS_CONSENT_KEY,'granted');web.initAnalytics(true);await settleBrowser();
+ h.window.dataLayer=[{event:'gtm.js'}];
+ const before=h.calls.length;
+ for(const url of [{pathname:'/auth'},{pathname:'/auth/reset-password'},{pathname:'/privacy-request/confirm'},{pathname:'/admin/users'},{pathname:'/%61dmin'},{search:'?code=fixture'},{hash:'#access_token%3Dfixture'},{search:'?utm_campaign=%3Fcode%3Dfixture'}]){
+  Object.assign(h.window.location,{pathname:'/',search:'',hash:''},url);
+  web.trackEvent('app_opened');web.initAnalytics();await settleBrowser();
+  assert.equal(h.calls.length,before,JSON.stringify(url));
+ }
+ Object.assign(h.window.location,{pathname:'/',search:'?utm_source=Newsletter',hash:'#features'});
+ for(const key of ['url','page_location','referrer','page_referrer','fragment'])web.trackEvent('$pageview',{[key]:'https://fixture.invalid/?code=fixture#secret'});
+ web.initAnalytics();web.initAnalytics();web.trackEvent('app_opened');await settleBrowser();
+ assert.equal(h.calls.length,before+1);
+ assert.equal(h.calls.at(-1).event.event,'app_opened');
+ assert.deepEqual(h.calls.at(-1).event.properties,{});
+ assert.equal(h.window.dataLayer.length,1);
+ web.withdrawAnalyticsConsent();
+ web.trackEvent('app_opened');await settleBrowser();
+ assert.equal(h.calls.filter(c=>c.event?.event==='app_opened').length,1);
+ assert.equal(h.window.dataLayer.at(-1).event,'analytics_consent_withdrawn');
+});

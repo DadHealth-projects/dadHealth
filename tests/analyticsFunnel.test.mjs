@@ -94,3 +94,31 @@ test('paid-period evidence recovers conversion after an active snapshot arrives 
  assert.equal(billing.billingFacts(input,alreadyActive,{...paid,servicePeriodStart:'2026-12-20T12:00:00Z'}).length,0);
  assert.equal(billing.billingFacts(input,alreadyActive,paid)[0].key,billing.billingFacts(input,previous,paid)[0].key);
 });
+test('registration and direct purchase are server only, with exact properties',async()=>{
+ for(const [event,properties] of [['sign_up',{}],['direct_paid',{provider:'apple',environment:'sandbox'}]]){
+  assert.equal(contract.permittedProperties(event,properties,'server'),true);
+  assert.equal(contract.permittedProperties(event,properties),false);
+  assert.equal(contract.permittedProperties(event,{...properties,email:'private'},'server'),false);
+ }
+});
+test('direct purchase requires distinct positive initial-period evidence, never a trial or renewal',()=>{
+ for(const provider of ['stripe','apple','google']){
+  const current={...input,provider};
+  const payment={transactionId:current.latestTransactionId,paidAt:at,amount:699,verified:true,initialPurchase:true,servicePeriodStart:at};
+  const [fact]=billing.billingFacts(current,null,payment);
+  assert.equal(fact.event,'direct_paid');
+  assert.deepEqual(Object.keys(fact.properties).sort(),['environment','provider']);
+  assert.equal(billing.billingFacts(current,{...previous,provider,status:'active',trial_end:null},payment)[0].key,fact.key);
+  for(const change of [{initialPurchase:false},{verified:false},{amount:0},{amount:NaN},{transactionId:'other'},{paidAt:'invalid'},{servicePeriodStart:undefined}]){
+   assert.equal(billing.billingFacts(current,null,{...payment,...change}).length,0);
+  }
+  assert.ok(!billing.billingFacts(current,{...previous,provider},payment).some(f=>f.event==='direct_paid'));
+ }
+});
+test('Stripe initial invoice needs an unambiguous recurring subscription line',()=>{
+ const evidence=load('src/lib/analytics/provider-evidence.ts',{'../stripe/verified-fields':load('src/lib/stripe/verified-fields.ts')});
+ const invoice={id:'initial',subscription:'sub_fixture',status:'paid',amount_paid:699,billing_reason:'subscription_create',status_transitions:{paid_at:Date.parse(at)/1000},lines:{has_more:false,data:[{type:'subscription',proration:false,period:{start:Date.parse(at)/1000}}]}};
+ assert.equal(evidence.stripePaidEvidence(invoice,'sub_fixture').initialPurchase,true);
+ for(const change of [{billing_reason:'subscription_cycle'},{lines:{...invoice.lines,has_more:true}}])
+  assert.ok(!evidence.stripePaidEvidence({...invoice,...change},'sub_fixture').initialPurchase);
+});
