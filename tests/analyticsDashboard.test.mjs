@@ -10,7 +10,7 @@ test('dashboard uses actual events; totals and accounts are distinct; billing en
  const funnel=definition.panels[0].query.source;
  assert.equal(funnel.kind,'FunnelsQuery');assert.equal(funnel.series.length,6);
  for(const series of funnel.series){assert.ok(source.includes(series.event));assert.equal(series.math,'dau');}
- assert.equal(funnel.series[0].properties,undefined);assert.equal(funnel.series[4].properties[0].value[0],'production');
+ assert.equal(funnel.series[0].properties,undefined);assert.equal(funnel.series[2].properties[0].value[0],'production');
  const text=JSON.stringify(definition);assert.match(text,/unique_accounts/);assert.match(text,/event_total/);assert.match(text,/anonymous_identities/);
  assert.match(definition.description,/not all registered accounts/);assert.match(definition.description,/Purchases without trials/);
  // Brief 06 "50% offer accepted" (client audit A3/A7): its own environment-filtered panel, only
@@ -52,4 +52,13 @@ test('backend youngest saved age mapping preserves missing and unknown values',(
  const mobile={};vm.runInNewContext(ts.transpileModule(readFileSync('../dadhealth-mobile/lib/onboarding.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:mobile});
  const bands=['toddler_0_4','primary_5_11','teen_12_plus','adult_18_plus'];
  for(let mask=0;mask<16;mask++){const values=bands.filter((_,i)=>mask&(1<<i));assert.equal(exports.youngestChildBand(values),mobile.youngestChildBand(values));}
+});
+test('subscription-first funnel and separate consented acquisition totals',()=>{
+ const series=definition.panels[0].query.source.series;
+ assert.deepEqual(series.map(s=>s.event),['onboarding_started','paywall_viewed','trial_started','onboarding_completed','first_checkin','trial_converted']);
+ for(const step of series)assert.equal(step.properties?.[0]?.value?.[0],['trial_started','trial_converted'].includes(step.event)?'production':undefined);
+ const queries=definition.panels.map(p=>p.query.source.query).filter(Boolean);
+ assert.ok(queries.some(q=>q.includes("'direct_paid'")&&q.includes("properties.environment = 'production'")));
+ assert.ok(queries.some(q=>q.includes("'sign_up'")&&q.includes("startsWith(distinct_id, 'anonymous-')")));
+ assert.deepEqual(JSON.parse(readFileSync('docs/analytics-dashboard.json','utf8')),definition);
 });

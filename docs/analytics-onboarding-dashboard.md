@@ -89,21 +89,39 @@ Official API references checked 2026-11-20:
 4. Inspect the resulting insights in PostHog before accepting provider compatibility.
    Local HTTP fixtures do not verify the remote project's API/schema/permissions.
 
-The main funnel is ordered onboarding-started → completed → first check-in → actual
-paywall-viewed → verified trial-started → verified paid-conversion, within 30 days.
-Stage totals are a separate table and are not sequential conversion counts. Workout,
-Bond, return days, streaks and cancellations have separate panels. Unique account
-counts use opaque account identity; event totals include repeated qualifying views.
-Anonymous opens are a separate panel and never merged into the account funnel.
-Billing environment filters apply only to billing stages, because nonbilling events
-do not carry billing environment. Test-account filtering isolates the authenticated
-panels; the explicitly anonymous panel remains separate.
+## P08-B event inventory and reading guide
 
-Only consented occurrences are observable. Never label nonconsenting accounts or
-pre-consent onboarding as drop-offs. Billing stages currently remain empty because
-applicable background consent/prior verified transition context is unresolved.
-Purchases without a trial bypass this funnel. There is no 50% offer event or fabricated
-offer count. Cancellation reasons remain unavailable unless reliably attributable.
+This section supersedes earlier funnel ordering and activation assumptions. Local definitions do not establish delivery or live provider settings.
+
+The 30-day trial path follows onboarding start → visible paywall → verified trial → onboarding completion → first check-in → paid conversion. Use the independent totals for direct payments, cancellations and retention. Trial starts can precede the billing opt-in in Settings. A gap between stages can mean no consent, delayed evidence or another path through the product. Do not label it abandonment. Keep production and sandbox reports separate. Count anonymous website registrations separately from mobile accounts and never join them by email.
+
+Usage requires the applicable browser or device choice and rollout controls. Billing requires the separate account choice when the fact occurred and when verified. Exact property lists live in `src/lib/analytics/contract.ts` and mobile `lib/analyticsContract.ts`. Empty means no properties. The delivery worker validates again and uses the outbox UUID. A visual presentation can occur again on re-entry.
+
+| Events | Authoritative occurrence | Consent | Permitted properties | Duplicate control |
+|---|---|---|---|---|
+| Website acquisition | Published GTM tags, GA4 property and campaign attribution remain unverified | Website | No application-supplied conversion payload to GTM | Check in Tag Assistant and GA4 DebugView |
+| `$pageview` | Web init with live scope | Website | Empty | Once per loaded document until withdrawal |
+| `sign_up` | Authenticated confirmation of a new email signup with the original browser grant predating account creation | Website | Empty | Account key, anonymous outbox, server confirmation timestamp |
+| `app_opened` | Native launch or return after at least 30 minutes in background | Usage | Empty | Session gate and queue UUID |
+| `onboarding_started` | Focused, laid-out Welcome or explicit opt-in while still visible | Usage | Empty | Presentation gate, queue UUID and per-account onboarding start key |
+| `paywall_viewed` | Focused, laid-out subscription options | Usage | Enumerated source | Presentation gate and queue UUID |
+| `onboarding_completed`, `first_checkin`, `first_workout_logged`, `first_bond_log` | Committed database actions | Usage scope on original write | Empty | Per-account first-action key |
+| `return_day_reached`, `streak_reached` | App open in the onboarding cohort timezone or persisted streak | Usage | Day 2, 7 or 30, or milestone 7 or 14 | Account and day or milestone |
+| `trial_started` | Verified trial evidence | Billing | Provider and environment | Subscription and trial transaction |
+| `trial_converted` | Verified positive payment with prior trial or matching trial-end period | Billing | Provider and environment | Subscription and trial end |
+| `direct_paid` | Initial paid period confirmed by provider, no trial evidence | Billing | Provider and environment | One initial key per provider, environment and subscription |
+| `trial_cancelled`, `subscription_cancelled` | Verified auto-renew change from true to false, classified by status | Billing | Provider, environment, structured reason or unavailable | Previous verification and period |
+| `retention_offer_accepted` | Verified Apple promotional transaction only | Billing | Provider and environment | Offer transaction |
+| `paywall_opened`, `lock_viewed`, `lock_tapped`, `upgrade_moment_shown`, `upgrade_moment_dismissed` | Legacy navigation or presentation calls where still reachable | Usage | Enumerated feature and source | Event UUID, not payment evidence |
+| `breath_session_started`, `journal_entry_created`, `dad_days_search_limit_reached` | Existing optional actions | Usage | Fixed 4-4-4 pattern, empty, or bounded searchesUsed respectively | Event UUID |
+
+The registration receipt carries only the pending owner and original consent reference on that browser. No signup on a failed request, an empty identities response or login alone. The database validates the session owner supplied by the authenticated endpoint, the original anonymous scope, creation time and verified email. It records an anonymous fact without merging identities. Anonymous facts remain outside personal exports. The private dedupe key follows account deletion. Other browsers, OAuth and mobile registration without prior consent are outside this measurement. Never infer them from onboarding or replay old accounts.
+
+Direct paid evidence requires a positive matched payment. Stripe must report a creation invoice with a single recurring non-prorated line. Apple must sign an initial subscription with the original transaction and no offer. Google must report a purchase with an unlinked order, no offer and a service period starting at subscription start. Restores and entitlement refreshes do not create initial markers. Ambiguous evidence, unavailable Orders data, earlier rejected snapshots or missing notification delivery can undercount. A later renewal is not a substitute.
+
+Unsupported legacy names remain rejected. These include `login`, `onboarding_complete`, `goals_selected`, `pillar_prioritized`, `circle_joined`, `comment_added`, `community_post_created`, `cook_together_recipe_completed`, `dad_days_result_saved`, `dad_days_search_completed`, `milestone_deleted` and `milestone_photo_uploaded`. Never broaden property rules for these calls.
+
+Before rollout, review the published GTM container for URL, referrer, history-change, form and advertising capture. Browser exclusion on initial load cannot control tags already running after client navigation. Verify consent denial and withdrawal in two tabs. Check remote retention, exports and erasure before dispatch. Apply the separate P08-B migration before the new producers. For rollback stop those producers first, retain compatible readers for pending rows and use the matching rollback SQL. No historical replay.
 
 ## Deployment order and activation gates
 
