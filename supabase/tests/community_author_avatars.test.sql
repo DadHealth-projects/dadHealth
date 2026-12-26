@@ -34,8 +34,8 @@ select ok(not has_function_privilege('anon', 'public.get_community_author_avatar
 
 select set_config('request.jwt.claim.sub', '63000000-0000-4000-8000-000000000001', true);
 set local role authenticated;
-select is((select avatar_url from public.get_community_author_avatars(array['63000000-0000-4000-8000-000000000020'::uuid], '{}'::uuid[])), 'https://example.test/public-avatar.jpg', 'visible non-anonymous post resolves its author's photo by contribution ID');
-select is((select count(*)::integer from public.get_community_author_avatars('{}'::uuid[], array['63000000-0000-4000-8000-000000000024'::uuid])), 0, 'anonymous comment never resolves its author's photo, even if that author has another public post');
+select is((select avatar_url from public.get_community_author_avatars(array['63000000-0000-4000-8000-000000000020'::uuid], '{}'::uuid[])), 'https://example.test/public-avatar.jpg', $$visible non-anonymous post resolves its author's photo by contribution ID$$);
+select is((select count(*)::integer from public.get_community_author_avatars('{}'::uuid[], array['63000000-0000-4000-8000-000000000024'::uuid])), 0, $$anonymous comment never resolves its author's photo, even if that author has another public post$$);
 select is((select count(*)::integer from public.get_community_author_avatars(array['63000000-0000-4000-8000-000000000021'::uuid], '{}'::uuid[])), 0, 'private-circle post photo is hidden from nonmembers');
 select is((select count(*)::integer from public.get_community_author_avatars(array['63000000-0000-4000-8000-000000000022'::uuid], '{}'::uuid[])), 0, 'authors without a photo return no avatar row');
 

@@ -36,7 +36,7 @@ select is((select count(*)::integer from public.posts where id = '61000000-0000-
 select is((select tag from public.posts where id = '61000000-0000-4000-8000-000000000022'), 'FITNESS', 'Circle assignment preserves topic tag');
 select is((select count(*)::integer from public.get_community_global_feed(50)), 3, 'main feed includes global posts and posts from both joined Circles');
 select is((select count(*)::integer from public.get_trending_circle_posts()), 2, 'main trending previews include joined public and private Circles');
-select lives_ok($$insert into public.posts (user_id, circle_id, content, tag, anonymous, author_name) values (null, '61000000-0000-4000-8000-000000000011', 'new anonymous member post', 'MIND', true, 'Anonymous')$$, 'authenticated member can post anonymously to private Circle');
+select lives_ok($$insert into public.posts (id, user_id, circle_id, content, tag, anonymous, author_name) values ('61000000-0000-4000-8000-000000000099', null, '61000000-0000-4000-8000-000000000011', 'new anonymous member post', 'MIND', true, 'Anonymous')$$, 'authenticated member can post anonymously to private Circle');
 select is((select count(*)::integer from public.anonymous_post_owners where post_id = (select id from public.posts where content = 'new anonymous member post')), 1, 'anonymous ownership record remains captured');
 select lives_ok($$insert into public.comments (user_id, post_id, content) values (auth.uid(), '61000000-0000-4000-8000-000000000022', 'private reply')$$, 'member can reply to private post');
 select lives_ok($$insert into public.likes (user_id, post_id) values (auth.uid(), '61000000-0000-4000-8000-000000000022')$$, 'member can like private post');
@@ -47,7 +47,7 @@ select lives_ok($$insert into public.posts (user_id, content, tag, anonymous) va
 select is((select circle_id from public.posts where content = 'old client global write'), null, 'older client post defaults to global');
 select lives_ok($$delete from public.user_circles where user_id = auth.uid() and circle_id = '61000000-0000-4000-8000-000000000011'$$, 'member can leave private Circle');
 select is((select count(*)::integer from public.posts where id = '61000000-0000-4000-8000-000000000022'), 0, 'leaving private Circle removes post access immediately');
-select is(public.delete_own_community_post((select id from public.posts where content = 'new anonymous member post')), true, 'anonymous owner can still delete own post after leaving');
+select is(public.delete_own_community_post('61000000-0000-4000-8000-000000000099'), true, 'anonymous owner can still delete own post after leaving');
 
 reset role;
 set local role service_role;
