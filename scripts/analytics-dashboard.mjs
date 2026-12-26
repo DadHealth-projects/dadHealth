@@ -1,8 +1,8 @@
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const funnel = ['onboarding_started', 'onboarding_completed', 'first_checkin', 'paywall_viewed', 'trial_started', 'trial_converted'];
-const billing = ['trial_started', 'trial_converted', 'trial_cancelled', 'subscription_cancelled', 'retention_offer_accepted'];
+const funnel = ['onboarding_started', 'paywall_viewed', 'trial_started', 'onboarding_completed', 'first_checkin', 'trial_converted'];
+const billing = ['direct_paid', 'trial_started', 'trial_converted', 'trial_cancelled', 'subscription_cancelled', 'retention_offer_accepted'];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function dashboardDefinition({ account, environment = 'production' } = {}) {
   if (account && !uuid.test(account)) throw Error('Account must be an opaque Auth UUID');
@@ -29,6 +29,9 @@ export function dashboardDefinition({ account, environment = 'production' } = {}
       query: { kind: 'DataTableNode', source: { kind: 'HogQLQuery', query:
         `SELECT properties.${field} AS ${field}, count() AS event_total, uniqExact(distinct_id) AS unique_accounts FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND ${identity} AND event = '${event}' GROUP BY ${field} ORDER BY ${field}` } },
     })),
+    { name: 'Confirmed website registrations (anonymous)', query: { kind: 'DataTableNode', source: { kind: 'HogQLQuery', query:
+      "SELECT count() AS event_total FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND startsWith(distinct_id, 'anonymous-') AND event = 'sign_up'" } } },
+    { name: 'Verified direct paid memberships', query: totals(['direct_paid'], `AND properties.environment = '${environment}'`) },
     { name: 'Verified cancellations — totals / accounts', query: totals(['trial_cancelled','subscription_cancelled'], `AND properties.environment = '${environment}'`) },
     { name: 'Cancellations by reason (structured answers only)', query: { kind: 'DataTableNode', source: { kind: 'HogQLQuery', query:
       `SELECT event, properties.reason AS reason, count() AS event_total, uniqExact(distinct_id) AS unique_accounts FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND ${identity} AND event IN ('trial_cancelled','subscription_cancelled') AND properties.environment = '${environment}' GROUP BY event, reason ORDER BY event, reason` } } },

@@ -1,6 +1,6 @@
 {
   "name": "Dad Health consented funnel / production",
-  "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. No 50% offer exists. Remote delivery remains off pending retention approval.",
+  "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. The 50% offer is counted only from Apple-verified promotional-offer transactions and stays empty until the store offer is configured. Cancellation reasons come only from a structured answer the member gave for that subscription, otherwise unavailable. Remote delivery remains off pending retention approval.",
   "panels": [
     {
       "name": "Main sequential funnel — unique consented accounts",
@@ -27,18 +27,6 @@
             },
             {
               "kind": "EventsNode",
-              "event": "onboarding_completed",
-              "name": "onboarding_completed",
-              "math": "dau"
-            },
-            {
-              "kind": "EventsNode",
-              "event": "first_checkin",
-              "name": "first_checkin",
-              "math": "dau"
-            },
-            {
-              "kind": "EventsNode",
               "event": "paywall_viewed",
               "name": "paywall_viewed",
               "math": "dau"
@@ -58,6 +46,18 @@
                   ]
                 }
               ]
+            },
+            {
+              "kind": "EventsNode",
+              "event": "onboarding_completed",
+              "name": "onboarding_completed",
+              "math": "dau"
+            },
+            {
+              "kind": "EventsNode",
+              "event": "first_checkin",
+              "name": "first_checkin",
+              "math": "dau"
             },
             {
               "kind": "EventsNode",
@@ -84,7 +84,7 @@
           }
         }
       },
-      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. No 50% offer exists. Remote delivery remains off pending retention approval.",
+      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. The 50% offer is counted only from Apple-verified promotional-offer transactions and stays empty until the store offer is configured. Cancellation reasons come only from a structured answer the member gave for that subscription, otherwise unavailable. Remote delivery remains off pending retention approval.",
       "saved": true,
       "tags": [
         "dadhealth-consented-funnel-v1"
@@ -96,10 +96,10 @@
         "kind": "DataTableNode",
         "source": {
           "kind": "HogQLQuery",
-          "query": "SELECT event, count() AS event_total, uniqExact(distinct_id) AS unique_accounts FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND not startsWith(distinct_id, 'anonymous-') AND event IN ('onboarding_started','onboarding_completed','first_checkin','paywall_viewed','trial_started','trial_converted') AND (event NOT IN ('trial_started','trial_converted','trial_cancelled','subscription_cancelled') OR properties.environment = 'production') GROUP BY event ORDER BY event"
+          "query": "SELECT event, count() AS event_total, uniqExact(distinct_id) AS unique_accounts FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND not startsWith(distinct_id, 'anonymous-') AND event IN ('onboarding_started','paywall_viewed','trial_started','onboarding_completed','first_checkin','trial_converted') AND (event NOT IN ('direct_paid','trial_started','trial_converted','trial_cancelled','subscription_cancelled','retention_offer_accepted') OR properties.environment = 'production') GROUP BY event ORDER BY event"
         }
       },
-      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. No 50% offer exists. Remote delivery remains off pending retention approval.",
+      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. The 50% offer is counted only from Apple-verified promotional-offer transactions and stays empty until the store offer is configured. Cancellation reasons come only from a structured answer the member gave for that subscription, otherwise unavailable. Remote delivery remains off pending retention approval.",
       "saved": true,
       "tags": [
         "dadhealth-consented-funnel-v1"
@@ -114,7 +114,7 @@
           "query": "SELECT event, count() AS event_total, uniqExact(distinct_id) AS unique_accounts FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND not startsWith(distinct_id, 'anonymous-') AND event IN ('first_workout_logged','first_bond_log')  GROUP BY event ORDER BY event"
         }
       },
-      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. No 50% offer exists. Remote delivery remains off pending retention approval.",
+      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. The 50% offer is counted only from Apple-verified promotional-offer transactions and stays empty until the store offer is configured. Cancellation reasons come only from a structured answer the member gave for that subscription, otherwise unavailable. Remote delivery remains off pending retention approval.",
       "saved": true,
       "tags": [
         "dadhealth-consented-funnel-v1"
@@ -129,7 +129,7 @@
           "query": "SELECT properties.day AS day, count() AS event_total, uniqExact(distinct_id) AS unique_accounts FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND not startsWith(distinct_id, 'anonymous-') AND event = 'return_day_reached' GROUP BY day ORDER BY day"
         }
       },
-      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. No 50% offer exists. Remote delivery remains off pending retention approval.",
+      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. The 50% offer is counted only from Apple-verified promotional-offer transactions and stays empty until the store offer is configured. Cancellation reasons come only from a structured answer the member gave for that subscription, otherwise unavailable. Remote delivery remains off pending retention approval.",
       "saved": true,
       "tags": [
         "dadhealth-consented-funnel-v1"
@@ -144,7 +144,37 @@
           "query": "SELECT properties.milestone AS milestone, count() AS event_total, uniqExact(distinct_id) AS unique_accounts FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND not startsWith(distinct_id, 'anonymous-') AND event = 'streak_reached' GROUP BY milestone ORDER BY milestone"
         }
       },
-      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. No 50% offer exists. Remote delivery remains off pending retention approval.",
+      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. The 50% offer is counted only from Apple-verified promotional-offer transactions and stays empty until the store offer is configured. Cancellation reasons come only from a structured answer the member gave for that subscription, otherwise unavailable. Remote delivery remains off pending retention approval.",
+      "saved": true,
+      "tags": [
+        "dadhealth-consented-funnel-v1"
+      ]
+    },
+    {
+      "name": "Confirmed website registrations (anonymous)",
+      "query": {
+        "kind": "DataTableNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT count() AS event_total FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND startsWith(distinct_id, 'anonymous-') AND event = 'sign_up'"
+        }
+      },
+      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. The 50% offer is counted only from Apple-verified promotional-offer transactions and stays empty until the store offer is configured. Cancellation reasons come only from a structured answer the member gave for that subscription, otherwise unavailable. Remote delivery remains off pending retention approval.",
+      "saved": true,
+      "tags": [
+        "dadhealth-consented-funnel-v1"
+      ]
+    },
+    {
+      "name": "Verified direct paid memberships",
+      "query": {
+        "kind": "DataTableNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT event, count() AS event_total, uniqExact(distinct_id) AS unique_accounts FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND not startsWith(distinct_id, 'anonymous-') AND event IN ('direct_paid') AND properties.environment = 'production' GROUP BY event ORDER BY event"
+        }
+      },
+      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. The 50% offer is counted only from Apple-verified promotional-offer transactions and stays empty until the store offer is configured. Cancellation reasons come only from a structured answer the member gave for that subscription, otherwise unavailable. Remote delivery remains off pending retention approval.",
       "saved": true,
       "tags": [
         "dadhealth-consented-funnel-v1"
@@ -159,7 +189,37 @@
           "query": "SELECT event, count() AS event_total, uniqExact(distinct_id) AS unique_accounts FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND not startsWith(distinct_id, 'anonymous-') AND event IN ('trial_cancelled','subscription_cancelled') AND properties.environment = 'production' GROUP BY event ORDER BY event"
         }
       },
-      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. No 50% offer exists. Remote delivery remains off pending retention approval.",
+      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. The 50% offer is counted only from Apple-verified promotional-offer transactions and stays empty until the store offer is configured. Cancellation reasons come only from a structured answer the member gave for that subscription, otherwise unavailable. Remote delivery remains off pending retention approval.",
+      "saved": true,
+      "tags": [
+        "dadhealth-consented-funnel-v1"
+      ]
+    },
+    {
+      "name": "Cancellations by reason (structured answers only)",
+      "query": {
+        "kind": "DataTableNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT event, properties.reason AS reason, count() AS event_total, uniqExact(distinct_id) AS unique_accounts FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND not startsWith(distinct_id, 'anonymous-') AND event IN ('trial_cancelled','subscription_cancelled') AND properties.environment = 'production' GROUP BY event, reason ORDER BY event, reason"
+        }
+      },
+      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. The 50% offer is counted only from Apple-verified promotional-offer transactions and stays empty until the store offer is configured. Cancellation reasons come only from a structured answer the member gave for that subscription, otherwise unavailable. Remote delivery remains off pending retention approval.",
+      "saved": true,
+      "tags": [
+        "dadhealth-consented-funnel-v1"
+      ]
+    },
+    {
+      "name": "50% offer accepted (Apple-verified) — totals / accounts",
+      "query": {
+        "kind": "DataTableNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT event, count() AS event_total, uniqExact(distinct_id) AS unique_accounts FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND not startsWith(distinct_id, 'anonymous-') AND event IN ('retention_offer_accepted') AND properties.environment = 'production' GROUP BY event ORDER BY event"
+        }
+      },
+      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. The 50% offer is counted only from Apple-verified promotional-offer transactions and stays empty until the store offer is configured. Cancellation reasons come only from a structured answer the member gave for that subscription, otherwise unavailable. Remote delivery remains off pending retention approval.",
       "saved": true,
       "tags": [
         "dadhealth-consented-funnel-v1"
@@ -174,7 +234,7 @@
           "query": "SELECT event, count() AS event_total, uniqExact(distinct_id) AS unique_accounts FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND not startsWith(distinct_id, 'anonymous-') AND event IN ('app_opened')  GROUP BY event ORDER BY event"
         }
       },
-      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. No 50% offer exists. Remote delivery remains off pending retention approval.",
+      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. The 50% offer is counted only from Apple-verified promotional-offer transactions and stays empty until the store offer is configured. Cancellation reasons come only from a structured answer the member gave for that subscription, otherwise unavailable. Remote delivery remains off pending retention approval.",
       "saved": true,
       "tags": [
         "dadhealth-consented-funnel-v1"
@@ -189,7 +249,7 @@
           "query": "SELECT properties.source AS upgrade_source, count() AS event_total, uniqExact(distinct_id) AS unique_accounts FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND not startsWith(distinct_id, 'anonymous-') AND event = 'paywall_viewed' GROUP BY upgrade_source ORDER BY event_total DESC"
         }
       },
-      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. No 50% offer exists. Remote delivery remains off pending retention approval.",
+      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. The 50% offer is counted only from Apple-verified promotional-offer transactions and stays empty until the store offer is configured. Cancellation reasons come only from a structured answer the member gave for that subscription, otherwise unavailable. Remote delivery remains off pending retention approval.",
       "saved": true,
       "tags": [
         "dadhealth-consented-funnel-v1"
@@ -204,7 +264,7 @@
           "query": "SELECT count() AS event_total, uniqExact(distinct_id) AS anonymous_identities FROM events WHERE timestamp >= now() - INTERVAL 30 DAY AND startsWith(distinct_id, 'anonymous-') AND event = 'app_opened'"
         }
       },
-      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. No 50% offer exists. Remote delivery remains off pending retention approval.",
+      "description": "Consented occurrences only, not all registered accounts. Missing consent is not tracked drop-off. Billing stages are activation-blocked until attributable consent and verified transition context exist. Purchases without trials are outside this trial funnel. The 50% offer is counted only from Apple-verified promotional-offer transactions and stays empty until the store offer is configured. Cancellation reasons come only from a structured answer the member gave for that subscription, otherwise unavailable. Remote delivery remains off pending retention approval.",
       "saved": true,
       "tags": [
         "dadhealth-consented-funnel-v1"
