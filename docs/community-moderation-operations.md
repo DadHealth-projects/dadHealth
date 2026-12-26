@@ -51,7 +51,21 @@ Worker processes up to three deliveries per invocation; claim leases last two mi
 
 Mailbox-specific deletion/hold practices and the email provider's retention must be confirmed separately before adding a time promise about emailed copies. The implementation does not control the reports mailbox. Existing account deletion removes reporter-owned database reports and their delivery metadata, including held rows, via Auth cascades; this remains the approved complete-deletion exception. Reports made by others retain their target reference, explanation and the bounded excerpt under the report retention rule, even after the reported source content or its author is removed. This is explicit retained moderation evidence, not anonymised text. Excerpts are never added to owner account exports. Reporter account deletion still cascades that reporter's reports and delivery rows, including holds. Email copies remain separate. Existing backups/provider retention are not changed.
 
+## Weekly question proposal (inactive)
+
+Jamie publishes manually. The catalogue has no thread ID. Recent and trending lists cannot identify an official selection. The app has no current “What you’ve missed” destination. Leave guest access unchanged.
+
+Confirm whether the composer checkbox applies to a global post or individual Circles, whether a new selection replaces the previous one, and whether expiry is Monday at 00:00 Europe/London or manual replacement. Confirm whether members alone see the card. A guest excerpt needs separate approval and a public content source.
+
+After approval, add one forward migration. Use a private designation referencing the ordinary post ID, scoped by the confirmed audience and period. Accept “Set as this week's question” only within the existing named post transaction. Verify the authenticated owner, current verified publisher, server stamp, membership and Circle write access. Reject anonymous and seeded posts. Serialize conflicting designations in that scope. Preserve the post UUID for uncertain submissions. Keep ordinary posts unchanged.
+
+Return at most one current selection through a member-only read. Filter the designated post against live visibility, blocking and removal before returning its ID and text. Never fall back to another post. On Community, reuse the existing discussion card for “What you’ve missed” and open `CommunityPostThread` with `{ postId }`. Keep comments in the existing thread. Hide absent or unverified content, invalidate on visibility or account changes, and keep errors and Retry local to the card. No scheduler or broad dashboard fetch.
+
+Verify publisher denial and approval, replacement races, expiry, private Circle exit, block, removal, offline recovery and logout before rollout. Recovery should disable selection and reads first and preserve discussions and receipts.
+
 ## Official author and prompt rollout
+
+P07-A rollout remains pending. The reviewed baseline has 28 active Circle discussions, no publisher and no import receipts. Preserve all existing discussions. Confirm the operator session can enforce the private registry and receipt grants. Stop on any unexpected mapping, content match or permission. Approve registration and import separately. After import, preview again and reconcile six receipts per Circle with the approved text. Never recreate a removed prompt. Starter prompts do not designate a weekly question.
 
 Production publishing identity must be explicitly confirmed. Communication addresses are not Auth identity evidence. Never infer a publisher UUID from an email destination. Local tests use verified synthetic publishers only.
 
