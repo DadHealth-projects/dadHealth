@@ -1,17 +1,49 @@
 "use client";
 
-import Script from "next/script";
+import { usePathname, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import {
   ANALYTICS_CONSENT_KEY,
   ANALYTICS_SETTINGS_EVENT,
+  analyticsPageAllowed,
   initAnalytics,
   type AnalyticsConsentValue,
   withdrawAnalyticsConsent,
 } from "@/lib/analytics";
 
 type ConsentState = AnalyticsConsentValue | "loading" | "unset";
+
+function ConsentedTagManager() {
+  const pathname = usePathname();
+  const search = useSearchParams();
+
+  useEffect(() => {
+    function start() {
+      if (!analyticsPageAllowed() || document.getElementById("gtm-script")) return;
+      try {
+        if (window.localStorage.getItem(ANALYTICS_CONSENT_KEY) !== "granted") return;
+      } catch {
+        return;
+      }
+
+      const script = document.createElement("script");
+      script.id = "gtm-script";
+      script.async = true;
+      script.referrerPolicy = "no-referrer";
+      script.src = "https://www.googletagmanager.com/gtm.js?id=GTM-K6SX8SKZ";
+      window.dataLayer ??= [];
+      window.dataLayer.push({ "gtm.start": Date.now(), event: "gtm.js" });
+      document.head.appendChild(script);
+    }
+
+    start();
+    window.addEventListener("hashchange", start);
+    return () => window.removeEventListener("hashchange", start);
+  }, [pathname, search]);
+
+  return null;
+}
 
 export default function AnalyticsConsent() {
   const choicesRef = useRef<HTMLElement>(null);
@@ -40,8 +72,17 @@ export default function AnalyticsConsent() {
       setSettingsOpen(true);
     }
 
+    function syncChoice(event: StorageEvent) {
+      if (event.key !== ANALYTICS_CONSENT_KEY && event.key !== null) return;
+      setConsent(event.newValue === "granted" ? "granted" : "denied");
+      setSettingsOpen(false);
+    }
+    window.addEventListener("storage", syncChoice);
     window.addEventListener(ANALYTICS_SETTINGS_EVENT, openSettings);
-    return () => window.removeEventListener(ANALYTICS_SETTINGS_EVENT, openSettings);
+    return () => {
+      window.removeEventListener("storage", syncChoice);
+      window.removeEventListener(ANALYTICS_SETTINGS_EVENT, openSettings);
+    };
   }, []);
 
   useEffect(() => {
@@ -52,6 +93,7 @@ export default function AnalyticsConsent() {
     try {
       window.localStorage.setItem(ANALYTICS_CONSENT_KEY, value);
     } catch {
+      if (value === "denied") withdrawAnalyticsConsent();
       setConsent("denied");
       return;
     }
@@ -75,13 +117,9 @@ export default function AnalyticsConsent() {
   return (
     <>
       {consent === "granted" && (
-        <Script
-          id="gtm-script"
-          strategy="afterInteractive"
-          dangerouslySetInnerHTML={{
-            __html: `(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);})(window,document,'script','dataLayer','GTM-K6SX8SKZ');`,
-          }}
-        />
+        <Suspense fallback={null}>
+          <ConsentedTagManager />
+        </Suspense>
       )}
 
       {(consent === "unset" || settingsOpen) && (

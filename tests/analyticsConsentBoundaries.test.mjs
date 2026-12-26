@@ -79,3 +79,19 @@ test('arbitrary error code text is not logged or returned', async () => {
   assert.equal(h.logs.at(-1)[1].databaseCode, undefined);
   assert.ok(!JSON.stringify(h.logs).includes('PRIVATE'));
 });
+test('registration verifies the owner and accepts no client properties or event overrides',async()=>{
+ const body={action:'registration',owner,consent,secret:owner+consent};
+ const h=harness({issue:{data:true}});
+ assert.deepEqual(await (await h.run(body)).json(),{accepted:true});
+ assert.deepEqual(h.calls,['analytics_rate_limit','auth','record_confirmed_registration']);
+ for(const bad of [{owner:consent},{owner:null},{event:'sign_up'},{email:'private'},{secret:'x'}]){
+  const rejected=harness();
+  assert.ok((await rejected.run({...body,...bad})).status>=400);
+  assert.ok(!rejected.calls.includes('record_confirmed_registration'));
+ }
+ for(const flag of ['ANALYTICS_INGEST_ENABLED','ANALYTICS_PRIVACY_ENABLED']){
+  const off=harness({env:{[flag]:'false'}});
+  assert.equal((await off.run(body)).status,503);
+  assert.deepEqual(off.calls,['analytics_rate_limit']);
+ }
+});
