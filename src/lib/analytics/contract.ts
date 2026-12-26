@@ -1,6 +1,6 @@
 /** Versioned optional analytics contract. No free-text properties are accepted. */
 export const CONTRACT_VERSION = 1;
-const moments = ['score','checkIn','aiWorkout','dadDays','weeklyReport','progressTrends','dadDaysCounter','mind_plan','trends','streak_freeze','settings','body','bond','mind','meal_plan','workout_builder','ai_workout','dad_days_unlimited','score_insights','weekly_report','progress_trends','unknown'] as const;
+const moments = ['onboarding','score','checkIn','aiWorkout','dadDays','weeklyReport','progressTrends','dadDaysCounter','mind_plan','trends','streak_freeze','settings','body','bond','mind','meal_plan','workout_builder','ai_workout','dad_days_unlimited','score_insights','weekly_report','progress_trends','unknown'] as const;
 type Rule = readonly (string | number)[] | 'count' | 'boolean';
 const upgrade = { feature: moments, source: moments };
 export const clientEventRules = {
@@ -17,6 +17,8 @@ export const clientEventRules = {
 export const serverEventRules = {
   onboarding_completed: {}, first_checkin: {}, first_workout_logged: {}, first_bond_log: {},
   streak_reached: { milestone: [7,14] }, return_day_reached: { day: [2,7,30] },
+  sign_up: {},
+  direct_paid: { provider: ['apple','google','stripe'], environment: ['production','sandbox','test'] },
   trial_started: { provider: ['apple','google','stripe'], environment: ['production','sandbox','test','legacy'] },
   trial_converted: { provider: ['apple','google','stripe'], environment: ['production','sandbox','test','legacy'] },
   trial_cancelled: { provider: ['apple','google','stripe'], environment: ['production','sandbox','test','legacy'], reason: ['unavailable','too_expensive','not_using','missing_feature','technical_problem','other'] },
