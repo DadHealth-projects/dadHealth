@@ -268,6 +268,44 @@ test('privacy: subscription saves succeed without billing consent', { skip }, as
     await db.close();
   }
 });
+test('P08 confirmed anonymous signup, consent isolation, initial billing dedupe and rollback', {skip}, async t=>{
+ const db=await fresh();
+ t.after(()=>db.close());
+ const migration='20261226180000_analytics_registration_direct_paid.sql';
+ await db.exec(`alter table auth.users add column created_at timestamptz default now(), add column email_confirmed_at timestamptz;
+   insert into analytics_consents(id,user_id,secret_hash,distinct_id,created_at)
+    values ('${SUB}',null,repeat('a',64),'anonymous-fixture',now()-interval '1 hour');`);
+ const apply=()=>db.exec(read(migration));
+ await apply();
+ const signup=()=>db.query("select record_confirmed_registration($1,$2,repeat('a',64)) ok",[A,SUB]).then(r=>r.rows[0].ok);
+ await db.exec("set role authenticated");
+ await assert.rejects(signup(),e=>e.code==='42501');
+ await asService(db);
+ assert.equal(await signup(),false);
+ await owner(db,"update auth.users set email_confirmed_at=now()");
+ await owner(db,"update analytics_consents set revoked_at=now()");
+ assert.equal(await signup(),false);
+ await owner(db,"update analytics_consents set revoked_at=null, created_at=now()");
+ assert.equal(await signup(),false,'later consent cannot backfill');
+ await owner(db,"update analytics_consents set created_at=now()-interval '1 hour'");
+ assert.deepEqual(await Promise.all([signup(),signup()]),[true,true]);
+ assert.equal((await outbox(db)).length,1);
+ assert.deepEqual((await outbox(db))[0].properties,{});
+ await consentAt(db,ago(4));
+ const paid={verifiedPayment:{initialPurchase:true,transactionId:'tx',amount:699,paidAt:ago(3),verified:true,servicePeriodStart:ago(3)}};
+ await save(db,ago(2),{},paid);await save(db,ago(1),{},paid);
+ const drained=await billing.drainBillingTransitions(client(db),A);
+ assert.equal(drained.failed,0);
+ const events=await outbox(db);
+ assert.deepEqual(events.map(e=>e.event),['direct_paid','sign_up']);
+ assert.deepEqual(events[0].properties,{environment:'sandbox',provider:'apple'});
+ await db.exec('reset role');
+ await db.exec(readFileSync(new URL('../supabase/rollbacks/'+migration,import.meta.url),'utf8'));
+ assert.equal((await db.query("select to_regprocedure('record_confirmed_registration(uuid,uuid,text)') is null gone")).rows[0].gone,true);
+ assert.equal((await outbox(db)).length,2);
+ await db.exec('reset role');await apply();await asService(db);
+ assert.equal(await signup(),true);assert.equal((await outbox(db)).length,2);
+});
 
 test('privacy: consent cannot apply retrospectively', { skip }, async () => {
   const db = await freshPrivacy();

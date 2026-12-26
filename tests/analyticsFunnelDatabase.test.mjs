@@ -357,3 +357,16 @@ test('billing consent races serialize; withdrawal wins before waiting verified f
   assert.throws(()=>sql(role+choice(true,current.revision)));
  }finally{if(!holder.stdin.writableEnded)holder.stdin.end('rollback;\n');}
 });
+test('simultaneous confirmed signup callbacks enqueue once without linking anonymous history',{skip:!container},async()=>{
+ const uid=owner(),cid=randomUUID();
+ sql(`alter table auth.users add column created_at timestamptz, add column email_confirmed_at timestamptz;
+ update auth.users set created_at=now()-interval '1 minute',email_confirmed_at=now() where id='${uid}';
+ insert into analytics_consents(id,secret_hash,distinct_id,created_at)
+ values('${cid}',repeat('f',64),'anonymous-fixture',now()-interval '2 minutes');`);
+ sql(read('supabase/migrations/20261226180000_analytics_registration_direct_paid.sql'));
+ const query=role+`select record_confirmed_registration('${uid}','${cid}',repeat('f',64));`;
+ const results=await Promise.all([session(query),session(query)]);
+ for(const result of results)assert.equal(result.trim().split('\n').at(-1),'t');
+ assert.equal(sql(`select count(*) from analytics_outbox where consent_id='${cid}' and event='sign_up' and properties='{}' and user_id is null`),'1');
+ assert.equal(sql(`select count(*) from analytics_funnel_keys where user_id='${uid}' and key='sign_up'`),'1');
+});
