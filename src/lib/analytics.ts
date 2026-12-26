@@ -60,8 +60,76 @@ async function prepareCredential(explicit = false) {
 function read(key: string): Scope[] {
   try { const rows=JSON.parse(window.localStorage.getItem(key) ?? '[]'); return Array.isArray(rows)?rows:[]; } catch { return []; }
 }
+// Only a real signup response can start this handoff. The server checks
+// confirmation and the original anonymous consent before counting anything.
+const registrationKey = 'dadhealth.analytics.registration.v1';
+let registrationBusy = false;
+
+export function rememberRegistration(user: { id: string; identities?: unknown[] } | null) {
+  if (!user?.identities?.length || !permitted() || (owner && owner !== user.id)) return;
+  try {
+    const scope = read(scopeKey).find(s => s?.owner === null && Date.parse(s.expiresAt ?? '') > Date.now());
+    if (!scope) return;
+    window.localStorage.setItem(registrationKey, JSON.stringify({ owner: user.id, consent: scope.consent }));
+    void confirmRegistration();
+  } catch { /* Auth succeeds independently of optional analytics. */ }
+}
+
+async function confirmRegistration() {
+  if (!owner || !permitted() || registrationBusy) return;
+  let saved: string | null;
+  try { saved = window.localStorage.getItem(registrationKey); } catch { return; }
+  if (!saved) return;
+  const controller = new AbortController();
+  registrationBusy = true;
+  requests.add(controller);
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const pending = JSON.parse(saved);
+    const scope = read(scopeKey).find(s => s?.owner === null && s.consent === pending.consent
+      && Date.parse(s.expiresAt ?? '') > Date.now());
+    if (pending.owner !== owner || !scope) {
+      window.localStorage.removeItem(registrationKey);
+      return;
+    }
+    const response = await fetch('/api/analytics/events', {
+      method: 'POST', signal: controller.signal, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'registration', owner, consent: scope.consent, secret: scope.secret }),
+    });
+    if (response.ok && (await response.json()).accepted === true && !controller.signal.aborted
+        && window.localStorage.getItem(registrationKey) === saved) window.localStorage.removeItem(registrationKey);
+  } catch { /* The next session restore or reconnect reuses the same receipt. */ }
+  finally { clearTimeout(timer); requests.delete(controller); registrationBusy = false; }
+}
+
+// Never initialise tracking on auth or privacy handoffs, including callbacks
+// delivered to the site root. Only ordinary campaign parameters are admissible.
+function campaignValueAllowed(value: string) {
+  // Permit words and version numbers, never URL syntax, nested escapes or credentials.
+  return /^[\p{L}\p{M}\p{N}_ -]+(?:\.\d+)*$/u.test(value)
+    && /[\p{L}\p{N}]/u.test(value)
+    && !/(?:^|[ _-])(?:code|token|secret|password|passwd|bearer|api[ _-]?key|access[ _-]?token|refresh[ _-]?token|sk[ _-](?:live|test))(?:$|[ _-])/i.test(value)
+    && !/\b\d{1,3}(?:\.\d{1,3}){3}\b/.test(value)
+    && !/(?:[a-z0-9]{32,}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})/i.test(value);
+}
+
+export function analyticsPageAllowed() {
+  if (typeof window === 'undefined') return false;
+  const { pathname = '/', search = '', hash = '' } = window.location;
+  try {
+    if (/^\/(auth|privacy-request|admin)(\/|$)/i.test(decodeURIComponent(pathname))) return false;
+    if (hash && !/^#[a-z][\w-]*$/i.test(hash)) return false;
+    return !search || search.slice(1).split('&').every(pair => {
+      const match = /^utm_(?:source|medium|campaign|term|content)=(.+)$/i.exec(pair);
+      return !!match && campaignValueAllowed(decodeURIComponent(match[1].replace(/\+/g, ' ')));
+    });
+  } catch {
+    return false; // Malformed percent escapes or invalid UTF-8.
+  }
+}
+
 function permitted() {
-  try { return !withdrawn && typeof window!=='undefined' && window.localStorage.getItem(ANALYTICS_CONSENT_KEY)==='granted'
+  try { return !withdrawn && analyticsPageAllowed() && window.localStorage.getItem(ANALYTICS_CONSENT_KEY)==='granted'
     && process.env.NEXT_PUBLIC_ANALYTICS_ENABLED==='true'; } catch { return false; }
 }
 async function revokePending() {
@@ -123,22 +191,24 @@ export function initAnalytics(confirmedConsent = false) {
   if (typeof window!=='undefined' && !listening) {
     listening = true;
     window.addEventListener('storage', event => {
-  if (
-    event.key === ANALYTICS_CONSENT_KEY &&
-    event.newValue !== 'granted'
-  ) {
-    withdrawAnalyticsConsent();
-  } else if (event.key === revokedKey) {
-    void revokePending();
-  }
-});
+      if ((event.key === ANALYTICS_CONSENT_KEY || event.key === null) && event.newValue !== 'granted') {
+        withdrawAnalyticsConsent();
+        if (window.dataLayer?.some(item => item?.event === 'gtm.js')) window.location.reload();
+      } else if (event.key === ANALYTICS_CONSENT_KEY && event.newValue === 'granted') {
+        withdrawn = false;
+      } else if (event.key === revokedKey) {
+        void revokePending();
+      }
+    });
 
-window.addEventListener('online', () => {
-  void revokePending();
-  void prepareCredential();
-});
+    window.addEventListener('online', () => {
+      void revokePending();
+      void prepareCredential();
+      void confirmRegistration();
+    });
   }
   void revokePending();
+  void confirmRegistration();
 
   void prepareCredential(confirmedConsent).then(() => {
     if (permitted() && liveScope() && !pageviewCaptured) {
@@ -164,11 +234,24 @@ export function identifyAnalyticsUser(userId: string, _properties: Record<string
   if(owner!==userId) requests.forEach(r=>r.abort());
   if(owner!==userId) credentialEpoch++;
   owner=userId;credentialBlocked=false;void prepareCredential();
+  void confirmRegistration();
 }
-export function resetAnalyticsUser() { requests.forEach(r=>r.abort()); owner=null;credentialEpoch++;credentialBlocked=false; }
+export function resetAnalyticsUser() {
+  requests.forEach(r=>r.abort());
+  if (owner) {
+    try {
+      const saved = window.localStorage.getItem(registrationKey);
+      if (saved && JSON.parse(saved).owner === owner) window.localStorage.removeItem(registrationKey);
+    } catch { /* Account changes must not depend on analytics storage. */ }
+  }
+  owner=null;
+  credentialEpoch++;
+  credentialBlocked=false;
+}
 export function withdrawAnalyticsConsent() {
   if(typeof window==='undefined') return;
   withdrawn = true;
+  try { window.localStorage.removeItem(registrationKey); } catch { /* Fail closed below. */ }
   credentialEpoch++;credentialBlocked=true;
   pageviewCaptured = false;
 requests.forEach(request => request.abort());

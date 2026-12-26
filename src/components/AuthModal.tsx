@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import LimeButton from "@/components/LimeButton";
 import { supabase } from "@/utils/supabaseClient";
 import type { Provider } from "@supabase/supabase-js";
-import { trackEvent } from "@/lib/analytics";
+import { rememberRegistration } from "@/lib/analytics";
 
 interface AuthModalProps {
   open: boolean;
@@ -113,15 +113,13 @@ export default function AuthModal({ open, onClose, onSuccess, returnTo, existing
         const emailRedirectTo = safeReturnTo
           ? getRedirectUrl(`/auth/callback?next=${encodeURIComponent(safeReturnTo)}`)
           : typeof window !== "undefined" ? window.location.origin : undefined;
-        const { error: signUpError } = await supabase.auth.signUp({
+        const { data, error: signUpError } = await supabase.auth.signUp({
           email,
           password,
           options: { emailRedirectTo },
         });
         if (signUpError) throw signUpError;
-        trackEvent("sign_up", {
-          method: "password",
-        });
+        rememberRegistration(data.user);
         setMessage("Check your email to confirm your account.");
         closeTimerRef.current = window.setTimeout(() => {
           handleClose();
