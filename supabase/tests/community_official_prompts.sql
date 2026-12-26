@@ -2,8 +2,8 @@
 begin;
 create function pg_temp.expect(ok boolean,label text) returns void language plpgsql as $$begin
  if ok is distinct from true then raise exception 'FAIL: %',label; end if; raise notice 'PASS: %',label; end $$;
-create function pg_temp.reject(command text,code text,label text) returns void language plpgsql as $$begin
- begin execute command; exception when others then if sqlstate=code then raise notice 'PASS: %',label; return; end if; raise; end;
+create function pg_temp.reject(command text,code text,label text,reason text default null) returns void language plpgsql as $$begin
+ begin execute command; exception when others then if sqlstate=code and (reason is null or sqlerrm=reason) then raise notice 'PASS: %',label; return; end if; raise; end;
  raise exception 'FAIL: % unexpectedly succeeded',label; end $$;
 insert into auth.users(id,email,email_confirmed_at,raw_user_meta_data) values
  ('b3000000-0000-4000-8000-000000000001','publisher@example.invalid',now(),'{}'),
@@ -16,7 +16,6 @@ update posts set content='edited history',official_author=true where id='b300000
 update comments set content='edited reply',official_author=true where id='b3000000-0000-4000-8000-000000000051';
 select pg_temp.expect((select not official_author from posts where id='b3000000-0000-4000-8000-000000000050'),'grant plus edit cannot brand historical post');
 select pg_temp.expect((select not official_author from comments where id='b3000000-0000-4000-8000-000000000051'),'grant plus edit cannot brand historical comment');
-
 select pg_temp.expect(not has_table_privilege('authenticated','community_publishers','INSERT'),'client cannot grant publishing');
 select pg_temp.expect(not has_function_privilege('authenticated','import_community_prompts(jsonb,uuid)','EXECUTE'),'client cannot import prompts');
 set local role authenticated;
@@ -25,12 +24,23 @@ insert into posts(id,user_id,content,tag,author_name,created_at) values('b300000
 select pg_temp.expect((select official_author and author_name='Dad Health' from posts where id='b3000000-0000-4000-8000-000000000020'),'existing composer receives server official presentation');
 insert into posts(id,user_id,content,tag,anonymous,official_author,created_at) values('b3000000-0000-4000-8000-000000000021',null,'fixture anonymous','general',true,true,now()-interval '1 hour');
 select pg_temp.expect((select not official_author from posts where id='b3000000-0000-4000-8000-000000000021'),'anonymous publisher has no identifying badge');
+insert into comments(id,user_id,post_id,content,official_author) values
+ ('b3000000-0000-4000-8000-000000000032',auth.uid(),'b3000000-0000-4000-8000-000000000020','publisher comment',false);
+insert into comments(id,user_id,post_id,parent_id,content) values
+ ('b3000000-0000-4000-8000-000000000033',auth.uid(),'b3000000-0000-4000-8000-000000000020','b3000000-0000-4000-8000-000000000032','publisher reply');
 select set_config('request.jwt.claim.sub','b3000000-0000-4000-8000-000000000002',true);
+select pg_temp.expect((select count(*)=2 from get_community_official_authors('{}',
+ array['b3000000-0000-4000-8000-000000000032','b3000000-0000-4000-8000-000000000033']::uuid[])),'server stamps both publisher comment and reply');
 insert into posts(id,user_id,content,tag,author_name,official_author) values('b3000000-0000-4000-8000-000000000022',auth.uid(),'forgery fixture','general','Dad Health',true);
 select pg_temp.expect((select not official_author from posts where id='b3000000-0000-4000-8000-000000000022'),'display name and forged flag do not grant official status');
 select pg_temp.expect((select count(*)=1 from get_community_official_authors(array['b3000000-0000-4000-8000-000000000020','b3000000-0000-4000-8000-000000000021','b3000000-0000-4000-8000-000000000022']::uuid[],'{}')),'badge lookup returns only verified visible contribution');
 insert into comments(id,user_id,post_id,content,official_author) values('b3000000-0000-4000-8000-000000000030',auth.uid(),'b3000000-0000-4000-8000-000000000020','forged reply',true);
 select pg_temp.expect((select not official_author from comments where id='b3000000-0000-4000-8000-000000000030'),'comment cannot forge badge');
+-- Post and comment primary keys are independent. A reply may share a post UUID.
+insert into comments(id,user_id,post_id,content,official_author)
+ values('b3000000-0000-4000-8000-000000000020',auth.uid(),'b3000000-0000-4000-8000-000000000020','same id reply',true);
+select pg_temp.expect((select p.official_author and not c.official_author from posts p join comments c on c.id=p.id
+ where p.id='b3000000-0000-4000-8000-000000000020'),'matching UUID cannot confer official post status on reply');
 select block_community_author('post','b3000000-0000-4000-8000-000000000020');
 select pg_temp.expect((select count(*)=0 from get_community_official_authors(array['b3000000-0000-4000-8000-000000000020']::uuid[],'{}')),'official lookup respects blocking');
 reset role;
@@ -172,6 +182,7 @@ set local role service_role;
 select import_community_prompts((select value from fixture_prompts),'b3000000-0000-4000-8000-000000000001');
 select import_community_prompts((select value from fixture_prompts),'b3000000-0000-4000-8000-000000000001');
 reset role;
+select pg_temp.expect((select content='edited history' and not official_author from posts where id='b3000000-0000-4000-8000-000000000050'),'imports preserve existing discussion');
 select pg_temp.expect((select count(*)=24 from community_prompt_seeds),'duplicate-safe reimport inserts exactly 24');
 select pg_temp.expect(not exists(select 1 from jsonb_array_elements((select value from fixture_prompts)) v left join community_prompt_seeds seed on seed.seed_key=v->>'seedKey' left join posts p on p.id=seed.post_id where p.content is distinct from v->>'prompt'),'all supplied copy preserved verbatim');
 select pg_temp.expect((select count(*)=4 from (select circle_id from community_prompt_seeds group by circle_id having count(*)=6) c),'six prompts per circle');
@@ -190,8 +201,18 @@ select pg_temp.reject($q$select preview_community_prompt_import(jsonb_set((selec
 reset role;
 set local role authenticated;
 select set_config('request.jwt.claim.sub','b3000000-0000-4000-8000-000000000001',true);
-select pg_temp.reject($q$insert into posts(user_id,content,tag) values(auth.uid(),'manual hourly fixture','general')$q$,'23505','publisher manual posts retain hourly limit');
-select pg_temp.reject($q$insert into posts(user_id,content,tag,seeded_prompt) values(auth.uid(),'forged seed','general',true)$q$,'23505','forged seed flag cannot bypass hourly limit');
+-- One existing historical post in this UTC hour. Imported prompts must consume no slots.
+select pg_temp.expect((select count(*)=1 from posts where user_id=auth.uid() and not seeded_prompt
+ and anonymous is not true and created_at >= date_trunc('hour',now(),'UTC')),'one preceding named manual post');
+insert into posts(user_id,content,tag,created_at)
+ select auth.uid(),'manual hourly fixture '||n,'general',now() from generate_series(2,5) n;
+select pg_temp.expect((select count(*)=5 from posts where user_id=auth.uid() and not seeded_prompt
+ and anonymous is not true and created_at >= date_trunc('hour',now(),'UTC')),'first five manual posts succeed');
+select pg_temp.reject($q$insert into posts(user_id,content,tag,created_at) values(auth.uid(),'sixth','general',now())$q$,'P0001','sixth manual post rejected','community_hourly_post_limit');
+select pg_temp.reject($q$insert into posts(user_id,content,tag,seeded_prompt,created_at) values(auth.uid(),'forged seed','general',true,now())$q$,'P0001','forged seed flag cannot bypass hourly limit','community_hourly_post_limit');
+insert into posts(user_id,content,tag,anonymous) values(null,'anonymous at limit','general',true);
+insert into posts(user_id,content,tag,created_at) values(auth.uid(),'next hour','general',date_trunc('hour',now(),'UTC')+interval '1 hour');
+select pg_temp.expect(exists(select from posts where user_id=auth.uid() and content='next hour' and official_author),'next UTC hour accepts manual publisher post');
 update posts set seeded_prompt=true where id='b3000000-0000-4000-8000-000000000050';
 select pg_temp.expect((select not seeded_prompt from posts where id='b3000000-0000-4000-8000-000000000050'),'normal post edit cannot acquire seed exemption');
 reset role;

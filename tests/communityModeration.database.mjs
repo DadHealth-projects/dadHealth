@@ -5,6 +5,8 @@ const container=process.env.COMMUNITY_TEST_CONTAINER;
 const database=process.env.COMMUNITY_TEST_DATABASE??'postgres';
 if(!['postgres','phase2_review_test'].includes(database))throw Error('Disposable database only');
 if(!container||!/^dadhealth-.*test$/.test(container))throw Error('Set COMMUNITY_TEST_CONTAINER to an explicitly disposable dadhealth-...test container.');
+const network=spawnSync('docker',['inspect','-f','{{.HostConfig.NetworkMode}}',container],{encoding:'utf8'});
+assert.equal(network.stdout.trim(),'none','Community fixtures require an isolated container');
 function sql(text){const r=spawnSync('docker',['exec','-i',container,'psql','-X','-qAt','-U','postgres','-d',database,'-v','ON_ERROR_STOP=1'],{input:text,encoding:'utf8'});if(r.status)throw Error(r.stderr);return r.stdout.trim();}
 function session(text){const p=spawn('docker',['exec','-i',container,'psql','-X','-qAt','-U','postgres','-d',database,'-v','ON_ERROR_STOP=1']);let out='',err='';p.stdout.on('data',d=>out+=d);p.stderr.on('data',d=>err+=d);p.stdin.end(text);return new Promise((resolve,reject)=>p.on('close',code=>code?reject(Error(err)):resolve(out.trim())));}
 const a='b4000000-0000-4000-8000-000000000001',b='b4000000-0000-4000-8000-000000000002',post='b4000000-0000-4000-8000-000000000020';
@@ -35,9 +37,14 @@ test('independent connections contend on report lock and return one immutable re
 
 test('concurrent trusted prompt imports publish 24 ordinary posts exactly once',async()=>{
  const publisher='b5000000-0000-4000-8000-000000000001';
- const prompts=JSON.parse(readFileSync(new URL('../supabase/seeds/jamie-circle-prompts-20261119.json',import.meta.url),'utf8')).map(({circleId,...row})=>row);
- const names=[...new Set(prompts.map(p=>p.circle))];
- const added=sql(`insert into circles(name,icon,visibility) select name,'community','public' from (values ${names.map(n=>"('"+n+"')").join(',')}) n(name) where not exists(select 1 from circles c where lower(btrim(c.name))=lower(n.name)) returning id;`).split('\n').filter(Boolean);
+ const prompts=JSON.parse(readFileSync(new URL('../supabase/seeds/jamie-circle-prompts-20261119.json',import.meta.url),'utf8'));
+ const ids=new Map(prompts.map(p=>[p.circle,p.circleId]));
+ assert.equal(ids.size,4);
+ assert.equal(new Set(prompts.map(p=>p.seedKey)).size,24);
+ const added=sql(`insert into circles(id,name,icon,visibility)
+   select distinct (v->>'circleId')::uuid,v->>'circle','community','public'
+   from jsonb_array_elements('${JSON.stringify(prompts).replaceAll("'","''")}'::jsonb) v
+   on conflict(id) do nothing returning id;`).split('\n').filter(Boolean);
  sql(`insert into auth.users(id,email,email_confirmed_at,raw_user_meta_data) values('${publisher}','seed-concurrency@example.invalid',now(),'{}');insert into community_publishers(user_id) values('${publisher}');`);
  const body=JSON.stringify(prompts).replaceAll("'","''");
  const invoke=`set role service_role;set request.jwt.claim.role='service_role';select jsonb_array_length(import_community_prompts('${body}'::jsonb,'${publisher}'));`;
@@ -49,9 +56,35 @@ test('concurrent trusted prompt imports publish 24 ordinary posts exactly once',
   const [one,two]=await Promise.all([first,second]);assert.equal(one.trim(),'24');assert.equal(two.trim(),'24');
   assert.equal(sql(`select count(*) from posts where user_id='${publisher}' and seeded_prompt and official_author`),'24');
   assert.equal(sql(`select count(*) from community_prompt_seeds where publisher_id='${publisher}'`),'24');
+  assert.equal(sql(`select count(*) from jsonb_array_elements('${body}'::jsonb) v
+    join community_prompt_seeds s on s.seed_key=v->>'seedKey'
+    join posts p on p.id=s.post_id and p.circle_id=(v->>'circleId')::uuid
+    where p.content=v->>'prompt' and p.user_id='${publisher}'`),'24');
   console.log('Observed b3_seed_b advisory wait; concurrent imports produced 24 posts and 24 receipts, no duplicates.');
  } finally {
   sql(`delete from posts where user_id='${publisher}';delete from community_prompt_seeds where publisher_id='${publisher}';delete from auth.users where id='${publisher}';`);
   if(added.length)sql(`delete from circles where id in (${added.map(id=>"'"+id+"'").join(',')});`);
  }
+});
+test('two concurrent named submissions compete for the fifth UTC slot', async () => {
+  const owner = 'b6000000-0000-4000-8000-000000000001';
+  const post = n => `insert into posts(user_id,content,tag,created_at)
+    values('${owner}','submission ${n}','general','2026-12-01 12:30+00');`;
+  sql(`begin; insert into auth.users(id,email,email_confirmed_at,raw_user_meta_data)
+    values('${owner}','post-limit@example.invalid',now(),'{}');
+    ${[1,2,3,4].map(post).join('')} commit;`);
+  try {
+    const first = session(`begin; set application_name='limit_a'; ${post(5)} select pg_sleep(4); commit;`);
+    await until(()=>sql("select count(*) from pg_stat_activity where application_name='limit_a' and wait_event='PgSleep'")==='1');
+    const second = session(`set application_name='limit_b';
+      do $$begin ${post(6)} raise exception 'sixth accepted';
+      exception when sqlstate 'P0001' then
+        if sqlerrm <> 'community_hourly_post_limit' then raise; end if;
+      end$$;`);
+    await until(()=>sql("select count(*) from pg_stat_activity where application_name='limit_b' and wait_event='advisory'")==='1');
+    await Promise.all([first,second]);
+    assert.equal(sql(`select count(*) from posts where user_id='${owner}'`),'5');
+  } finally {
+    sql(`delete from posts where user_id='${owner}'; delete from auth.users where id='${owner}';`);
+  }
 });
