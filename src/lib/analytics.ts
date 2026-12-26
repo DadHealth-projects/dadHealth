@@ -128,8 +128,53 @@ export function analyticsPageAllowed() {
   }
 }
 
+function legacyCookies() {
+  return document.cookie.split(';').map(part => part.trim()).filter(part => part.startsWith('cookieyes-consent='));
+}
+
+export function readAnalyticsConsent(): AnalyticsConsentValue | null {
+  try {
+    const saved = window.localStorage.getItem(ANALYTICS_CONSENT_KEY);
+    if (saved === 'v2:granted') return 'granted';
+    if (saved === 'v2:denied') return 'denied';
+    if (saved !== 'granted' && saved !== 'denied') return null;
+    for (const cookie of legacyCookies()) {
+      const fields = decodeURIComponent(cookie.slice(cookie.indexOf('=') + 1)).toLowerCase().split(',').map(field => field.trim());
+      const rejected = fields.includes('analytics:no') || fields.includes('consent:no');
+      if (saved === 'granted' ? rejected : !rejected && fields.includes('analytics:yes')) return null;
+    }
+    return saved;
+  } catch {
+    return null;
+  }
+}
+
+export function saveAnalyticsConsent(value: AnalyticsConsentValue) {
+  // A new explicit decision supersedes the old cookie, even while it persists.
+  window.localStorage.setItem(ANALYTICS_CONSENT_KEY, legacyCookies().length ? `v2:${value}` : value);
+}
+
+let googleConsent: AnalyticsConsentValue | undefined;
+function gtag(_command: 'consent', _mode: 'default' | 'update', _settings: Record<string, AnalyticsConsentValue>) {
+  (window.dataLayer ??= []).push(arguments);
+}
+
+export function syncGoogleConsent() {
+  const denied = { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' } as const;
+  if (!googleConsent) {
+    gtag('consent', 'default', { ...denied, analytics_storage: 'denied' });
+    googleConsent = 'denied';
+  }
+  const next = !withdrawn && analyticsPageAllowed() && readAnalyticsConsent() === 'granted' ? 'granted' : 'denied';
+  if (next !== googleConsent) {
+    gtag('consent', 'update', { ...denied, analytics_storage: next });
+    googleConsent = next;
+  }
+  return next === 'granted';
+}
+
 function permitted() {
-  try { return !withdrawn && analyticsPageAllowed() && window.localStorage.getItem(ANALYTICS_CONSENT_KEY)==='granted'
+  try { return !withdrawn && analyticsPageAllowed() && readAnalyticsConsent()==='granted'
     && process.env.NEXT_PUBLIC_ANALYTICS_ENABLED==='true'; } catch { return false; }
 }
 async function revokePending() {
@@ -188,14 +233,27 @@ export function initAnalytics(confirmedConsent = false) {
   // No SDK automatic capture, page URL/referrer capture, person properties or
   // session recording. Optional manual events use the validated backend only.
   if (confirmedConsent) withdrawn = false;
-  if (typeof window!=='undefined' && !listening) {
+  if (typeof window === 'undefined') return;
+  if (readAnalyticsConsent() === null) {
+    // Never resurrect a conflicting grant when the legacy cookie expires.
+    try {
+      const old = window.localStorage.getItem(ANALYTICS_CONSENT_KEY);
+      if (old === 'granted' || old === 'denied') window.localStorage.removeItem(ANALYTICS_CONSENT_KEY);
+      if (old === 'granted') withdrawAnalyticsConsent(false);
+    } catch { /* Storage unavailable. Capture stays disabled. */ }
+  }
+  syncGoogleConsent();
+  if (!listening) {
     listening = true;
     window.addEventListener('storage', event => {
-      if ((event.key === ANALYTICS_CONSENT_KEY || event.key === null) && event.newValue !== 'granted') {
-        withdrawAnalyticsConsent();
-        if (window.dataLayer?.some(item => item?.event === 'gtm.js')) window.location.reload();
-      } else if (event.key === ANALYTICS_CONSENT_KEY && event.newValue === 'granted') {
-        withdrawn = false;
+      if (event.key === ANALYTICS_CONSENT_KEY || event.key === null) {
+        if (readAnalyticsConsent() === 'granted') {
+          withdrawn = false;
+          syncGoogleConsent();
+        } else {
+          withdrawAnalyticsConsent(false);
+          if (window.dataLayer?.some(item => 'event' in item && item.event === 'gtm.js')) window.location.reload();
+        }
       } else if (event.key === revokedKey) {
         void revokePending();
       }
@@ -248,9 +306,10 @@ export function resetAnalyticsUser() {
   credentialEpoch++;
   credentialBlocked=false;
 }
-export function withdrawAnalyticsConsent() {
+export function withdrawAnalyticsConsent(persist = true) {
   if(typeof window==='undefined') return;
   withdrawn = true;
+  syncGoogleConsent();
   try { window.localStorage.removeItem(registrationKey); } catch { /* Fail closed below. */ }
   credentialEpoch++;credentialBlocked=true;
   pageviewCaptured = false;
@@ -263,7 +322,7 @@ for (const scope of [...read(revokedKey), ...read(scopeKey)]) {
 }
 
 try {
-  window.localStorage.setItem(ANALYTICS_CONSENT_KEY, 'denied');
+  if (persist) saveAnalyticsConsent('denied');
 } catch {
   // In-memory capture remains disabled.
 }
@@ -290,7 +349,7 @@ void revokePending();
   }
   void revokePending();
 }
-declare global { interface Window { dataLayer?: Array<Record<string,unknown>>; } }
+declare global { interface Window { dataLayer?: Array<Record<string,unknown> | IArguments>; } }
 
 /** Snapshot consent for a direct authenticated persistence request. No network,
  * no arbitrary account-wide background consent, and no private properties. */

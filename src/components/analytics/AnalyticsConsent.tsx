@@ -8,6 +8,9 @@ import {
   ANALYTICS_SETTINGS_EVENT,
   analyticsPageAllowed,
   initAnalytics,
+  readAnalyticsConsent,
+  saveAnalyticsConsent,
+  syncGoogleConsent,
   type AnalyticsConsentValue,
   withdrawAnalyticsConsent,
 } from "@/lib/analytics";
@@ -20,12 +23,7 @@ function ConsentedTagManager() {
 
   useEffect(() => {
     function start() {
-      if (!analyticsPageAllowed() || document.getElementById("gtm-script")) return;
-      try {
-        if (window.localStorage.getItem(ANALYTICS_CONSENT_KEY) !== "granted") return;
-      } catch {
-        return;
-      }
+      if (!syncGoogleConsent() || document.getElementById("gtm-script")) return;
 
       const script = document.createElement("script");
       script.id = "gtm-script";
@@ -39,7 +37,10 @@ function ConsentedTagManager() {
 
     start();
     window.addEventListener("hashchange", start);
-    return () => window.removeEventListener("hashchange", start);
+    return () => {
+      window.removeEventListener("hashchange", start);
+      if (!analyticsPageAllowed()) syncGoogleConsent();
+    };
   }, [pathname, search]);
 
   return null;
@@ -52,19 +53,7 @@ export default function AnalyticsConsent() {
 
   useEffect(() => {
     initAnalytics(); // Resume revocation receipts even when consent remains denied.
-    try {
-      const stored = window.localStorage.getItem(ANALYTICS_CONSENT_KEY);
-      if (stored === "granted" || stored === "denied") {
-        setConsent(stored);
-        if (stored === "granted") initAnalytics();
-        return;
-      }
-    } catch {
-      setConsent("denied");
-      return;
-    }
-
-    setConsent("unset");
+    setConsent(readAnalyticsConsent() ?? "unset");
   }, []);
 
   useEffect(() => {
@@ -74,7 +63,7 @@ export default function AnalyticsConsent() {
 
     function syncChoice(event: StorageEvent) {
       if (event.key !== ANALYTICS_CONSENT_KEY && event.key !== null) return;
-      setConsent(event.newValue === "granted" ? "granted" : "denied");
+      setConsent(readAnalyticsConsent() ?? "unset");
       setSettingsOpen(false);
     }
     window.addEventListener("storage", syncChoice);
@@ -91,9 +80,17 @@ export default function AnalyticsConsent() {
 
   function chooseConsent(value: AnalyticsConsentValue) {
     try {
-      window.localStorage.setItem(ANALYTICS_CONSENT_KEY, value);
+      saveAnalyticsConsent(value);
     } catch {
-      if (value === "denied") withdrawAnalyticsConsent();
+      if (value === "denied") {
+        try {
+          window.localStorage.removeItem(ANALYTICS_CONSENT_KEY);
+        } catch {
+          // Storage unavailable.
+        }
+        withdrawAnalyticsConsent(false);
+        window.alert("Analytics disabled for this page. Your choice could not be saved. Please retry or clear site data before reloading.");
+      }
       setConsent("denied");
       return;
     }
@@ -104,14 +101,13 @@ export default function AnalyticsConsent() {
     setSettingsOpen(false);
 
     if (value === "granted") {
-      initAnalytics(true);
+      if (consent !== "granted") initAnalytics(true);
       return;
     }
 
-    if (withdrawing) {
-      withdrawAnalyticsConsent();
-      window.location.reload();
-    }
+    if (!withdrawing) return;
+    withdrawAnalyticsConsent(false);
+    window.location.reload();
   }
 
   return (

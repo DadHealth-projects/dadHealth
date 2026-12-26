@@ -364,14 +364,14 @@ test('either pending project allows the other to progress without completing era
     assert.equal(await run(), true);
   }
 });
-function browser() {
+function browser(cookie='') {
  const rows=new Map(),calls=[],listeners={},api={};
  const window={localStorage:{getItem:k=>rows.get(k)??null,setItem:(k,v)=>rows.set(k,v),removeItem:k=>rows.delete(k)},
   location:{hostname:'fixture.invalid',pathname:'/',reload(){window.reloaded=true;}},addEventListener:(key,fn)=>listeners[key]=fn};
  const boot=()=>{
   const exports={};
   vm.runInNewContext(ts.transpileModule(readFileSync('src/lib/analytics.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText,{
-   exports,require:()=>contract,window,document:{cookie:''},process:{env:{NEXT_PUBLIC_ANALYTICS_ENABLED:'true'}},crypto:require('node:crypto'),AbortController,AbortSignal,setTimeout,clearTimeout,
+   exports,require:()=>contract,window,document:{cookie},process:{env:{NEXT_PUBLIC_ANALYTICS_ENABLED:'true'}},crypto:require('node:crypto'),AbortController,AbortSignal,setTimeout,clearTimeout,
    fetch:async(_,init)=>{
     const b=JSON.parse(init.body);calls.push(b);
     if(b.action==='registration'&&api.offline)throw Error('lost acknowledgement');
@@ -383,6 +383,55 @@ function browser() {
  return Object.assign(api,{rows,calls,listeners,window,boot,registrations:()=>calls.filter(c=>c.action==='registration')});
 }
 const settleBrowser=()=>new Promise(r=>setImmediate(r));
+function consentCommands(h) {
+ return (h.window.dataLayer??[]).filter(item=>item[0]==='consent').map(item=>{
+  assert.equal(Object.prototype.toString.call(item),'[object Arguments]');
+  const {analytics_storage,...ads}=item[2];
+  assert.deepEqual(ads,{ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied'});
+  return [item[1],analytics_storage];
+ });
+}
+test('Google defaults before consent, grant and withdrawal update only once without sending page views',async()=>{
+ const h=browser(),web=h.boot();
+ web.initAnalytics();web.initAnalytics();await settleBrowser();
+ assert.deepEqual([...consentCommands(h)],[['default','denied']]);
+ h.rows.set(web.ANALYTICS_CONSENT_KEY,'granted');
+ web.initAnalytics(true);web.initAnalytics();await settleBrowser();
+ assert.deepEqual([...consentCommands(h)],[['default','denied'],['update','granted']]);
+ assert.equal(h.calls.filter(c=>c.event?.event==='$pageview').length,1);
+ assert.equal(h.window.dataLayer.length,2);
+ web.withdrawAnalyticsConsent();await settleBrowser();
+ assert.deepEqual(consentCommands(h).at(-1),['update','denied']);
+ assert.ok(h.calls.some(c=>c.action==='withdraw'));
+});
+test('CookieYes conflicts require fresh website consent, including encoded denials',async()=>{
+ for(const [stored,cookie] of [['granted','consent:yes,action:yes,analytics:no'],['granted','consent%3Ano%2Canalytics%3Ano'],['denied','consent:yes,analytics:yes']]){
+  const h=browser('other=value; cookieyes-consent='+cookie),web=h.boot();
+  h.rows.set(web.ANALYTICS_CONSENT_KEY,stored);
+  web.initAnalytics();await settleBrowser();
+  assert.equal(web.readAnalyticsConsent(),null);
+  assert.equal(h.rows.has(web.ANALYTICS_CONSENT_KEY),false,'legacy choice cannot return when CookieYes expires');
+  assert.equal(h.calls.length,0);
+  assert.deepEqual([...consentCommands(h)],[['default','denied']]);
+  web.saveAnalyticsConsent('granted');web.initAnalytics(true);await settleBrowser();
+  assert.equal(h.boot().readAnalyticsConsent(),'granted');
+  assert.deepEqual(consentCommands(h).at(-1),['update','granted']);
+  web.saveAnalyticsConsent('denied');web.withdrawAnalyticsConsent();
+  assert.equal(h.boot().readAnalyticsConsent(),'denied');
+ }
+});
+test('CookieYes alone cannot grant analytics and cross-tab changes use current storage',async()=>{
+ const h=browser('cookieyes-consent=consent:yes,analytics:yes'),web=h.boot();
+ web.initAnalytics();await settleBrowser();
+ assert.deepEqual([...consentCommands(h)],[['default','denied']]);
+ web.saveAnalyticsConsent('granted');
+ h.listeners.storage({key:web.ANALYTICS_CONSENT_KEY,newValue:h.rows.get(web.ANALYTICS_CONSENT_KEY)});
+ h.listeners.storage({key:web.ANALYTICS_CONSENT_KEY,newValue:'denied'});
+ assert.deepEqual(consentCommands(h).at(-1),['update','granted']);
+ h.rows.clear();h.listeners.storage({key:null,newValue:null});
+ assert.deepEqual(consentCommands(h).at(-1),['update','denied']);
+ assert.equal(h.calls.length,0);
+});
 test('new signup waits for matching session and original consent, survives restart and acknowledgement loss',async()=>{
  const h=browser(),web=h.boot();
  h.rows.set(web.ANALYTICS_CONSENT_KEY,'granted');web.initAnalytics(true);await settleBrowser();
@@ -463,10 +512,13 @@ test('consent from a second tab updates the active page without issuing a second
  h.window.location.hash='';h.listeners.hashchange();cleanup();
  assert.equal(scripts[0].id,'gtm-script');
  assert.equal(scripts[0].referrerPolicy,'no-referrer');
+ assert.deepEqual([...consentCommands(h)],[['default','denied'],['update','granted']]);
+ assert.equal(h.window.dataLayer[2].event,'gtm.js');
  for(const path of ['/auth','/auth/reset-password','/privacy-request/confirm','/admin','/','/']){
   h.window.location.pathname=path;runEffect()();
  }
  assert.equal(scripts.length,1);
+ assert.deepEqual([...consentCommands(h)],[['default','denied'],['update','granted'],['update','denied'],['update','granted']]);
  assert.equal(h.window.dataLayer.filter(entry=>entry.event==='gtm.js').length,1);
  assert.equal(h.window.reloaded,undefined,'do not interrupt an active form for a grant');
  assert.equal(h.calls.length,0);
@@ -512,7 +564,9 @@ test('already started GTM does not bypass application event filtering during nav
  assert.equal(h.calls.length,before+1);
  assert.equal(h.calls.at(-1).event.event,'app_opened');
  assert.deepEqual(h.calls.at(-1).event.properties,{});
- assert.equal(h.window.dataLayer.length,1);
+ assert.equal(h.window.dataLayer.length,3);
+ assert.equal(h.window.dataLayer[0].event,'gtm.js');
+ assert.deepEqual(consentCommands(h),[['update','denied'],['update','granted']]);
  web.withdrawAnalyticsConsent();
  web.trackEvent('app_opened');await settleBrowser();
  assert.equal(h.calls.filter(c=>c.event?.event==='app_opened').length,1);
