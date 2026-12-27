@@ -150,6 +150,8 @@ export interface SubscriptionSummary {
   productId: string | null;
   currentPeriodEnd: string | null;
   canPurchase: boolean;
+  managementProvider: SubscriptionProvider | null;
+  managementProductId: string | null;
 }
 
 export async function getCanonicalWeekStart(admin: AdminClient, userId: string): Promise<string> {
@@ -209,7 +211,7 @@ export async function getSubscriptionSummary(
     await Promise.all([
       admin
         .from("user_profile")
-        .select("manual_pro_grant")
+        .select("manual_pro_grant,stripe_customer_id")
         .eq("user_id", userId)
         .maybeSingle(),
       admin.from("subscription_entitlements").select("*").eq("user_id", userId),
@@ -238,9 +240,19 @@ export async function getSubscriptionSummary(
   // The database predicate is also used by authoritative streak processing.
   // Keep this server summary as the shared resolver for API and UI consumers.
   const isPro = canonicalProAccess === true;
+  // Keep management separate from access. Prefer unresolved billing over history.
+  const history = !isPro && !primary ? [...entitlements].sort((a, b) =>
+    (Date.parse(b.last_verified_at ?? '') || 0) - (Date.parse(a.last_verified_at ?? '') || 0)) : [];
+  const target = primary ?? history.find(hasUnresolvedPayment) ?? history[0];
+  const customer = profile?.stripe_customer_id;
+  const managementProvider = target?.provider === 'stripe'
+    ? customer && (!target.provider_account_id || target.provider_account_id === customer) ? 'stripe' : null
+    : target?.provider ?? null;
 
   return {
     isPro,
+    managementProvider,
+    managementProductId: managementProvider === 'google' ? target?.product_id ?? null : null,
     status: primary?.status ?? (manual ? "manual" : null),
     primaryProvider: primary?.provider ?? (manual ? "manual" : null),
     activeProviders: [...new Set(active.map((item) => item.provider))],
