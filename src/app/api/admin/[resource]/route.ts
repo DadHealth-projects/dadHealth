@@ -313,6 +313,15 @@ export async function GET(
         return NextResponse.json(data);
       }
 
+      case "therapist-access": {
+        const { data, error } = await supabase.from("therapist_directory_settings")
+          .select("members_only").eq("singleton", true).single();
+        if (error || typeof data?.members_only !== "boolean") {
+          return NextResponse.json({ error: "Could not load directory access." }, { status: 503 });
+        }
+        return NextResponse.json(data, { headers: { "Cache-Control": "no-store" } });
+      }
+
       case "therapists": {
         const { data, error } = await supabase
           .from("therapists")
@@ -582,6 +591,22 @@ export async function PATCH(
 
   const { resource } = await context.params;
   const supabase = getAdminSupabase();
+  if (resource === "therapist-access") {
+    const input = await req.json().catch(() => null);
+    if (typeof input?.members_only !== "boolean" || Object.keys(input).length !== 1) {
+      return NextResponse.json({ error: "Choose a valid directory access option." }, { status: 400 });
+    }
+    try {
+      const { data, error } = await supabase.from("therapist_directory_settings")
+        .update({ members_only: input.members_only }).eq("singleton", true)
+        .select("members_only").single();
+      if (!error && data?.members_only === input.members_only) return NextResponse.json(data);
+    } catch (err) {
+      console.error("[admin PATCH therapist-access]", safeError(err));
+    }
+    return NextResponse.json({ error: "Could not confirm directory access. Reload to check." }, { status: 503 });
+  }
+
   const body = await req.json();
 
   if (resource === "challenges") {

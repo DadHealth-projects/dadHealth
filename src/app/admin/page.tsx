@@ -1247,6 +1247,69 @@ function WorkoutsTab() {
 
 // ── Therapists Tab ────────────────────────────────────────────────────────────
 
+function TherapistDirectoryAccess() {
+  const [saved, setSaved] = useState<boolean | null>(null);
+  const [choice, setChoice] = useState(false);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+
+  const request = useCallback(async (membersOnly?: boolean, signal?: AbortSignal) => {
+    setBusy(true);
+    setError("");
+    setConfirmed(false);
+    try {
+      const response = await adminFetch("/api/admin/therapist-access", membersOnly === undefined
+        ? { signal, cache: "no-store" }
+        : { method: "PATCH", body: JSON.stringify({ members_only: membersOnly }) });
+      const data = response.ok ? await response.json() : null;
+      if (signal?.aborted) return;
+      if (typeof data?.members_only !== "boolean" ||
+          (membersOnly !== undefined && data.members_only !== membersOnly)) {
+        throw new Error("Unconfirmed directory setting");
+      }
+      setChoice(data.members_only);
+      setSaved(data.members_only);
+      setConfirmed(membersOnly !== undefined);
+    } catch {
+      if (signal?.aborted) return;
+      setSaved(null);
+      setError("Could not confirm directory access. Reload to check.");
+    } finally {
+      if (!signal?.aborted) setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void request(undefined, controller.signal);
+    return () => controller.abort();
+  }, [request]);
+
+  return (
+    <div className="mb-6 rounded-2xl border border-border bg-card p-4">
+      <label htmlFor="directory-access" className={labelCls}>Directory access</label>
+      <div className="flex flex-wrap items-center gap-3">
+        <select id="directory-access" className={inputCls + " max-w-xs"}
+          disabled={busy || saved === null} value={saved === null ? "" : String(choice)}
+          onChange={event => { setChoice(event.target.value === "true"); setConfirmed(false); }}>
+          {saved === null && <option value="" disabled>{busy ? "Loading..." : "Unavailable"}</option>}
+          <option value="false">All signed-in users</option>
+          <option value="true">Active members only</option>
+        </select>
+        {saved === null ? (
+          <button type="button" className={btnGhost} disabled={busy} onClick={() => void request()}>Reload</button>
+        ) : (
+          <button type="button" className={btnPrimary} disabled={busy || choice === saved}
+            onClick={() => void request(choice)}>{busy ? "Saving..." : "Save access"}</button>
+        )}
+        {confirmed && <span role="status" className="text-sm text-muted-foreground">Directory access saved.</span>}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      </div>
+    </div>
+  );
+}
+
 function TherapistsTab() {
   const [items, setItems] = useState<Therapist[]>([]);
   const [loading, setLoading] = useState(true);
@@ -1327,6 +1390,7 @@ function TherapistsTab() {
           <Plus className="h-3 w-3" /> Add Therapist
         </button>
       </SectionHeader>
+      <TherapistDirectoryAccess />
 
       {actionError && <p role="alert" className="mb-3 text-sm text-destructive">{actionError}</p>}
 
