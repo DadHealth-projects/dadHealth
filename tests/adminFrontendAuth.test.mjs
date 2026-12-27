@@ -117,6 +117,7 @@ function loadPage(authHandler, resourceHandler) {
 
   runInNewContext(compiled, {
     exports,
+    AbortController,
     fetch,
     window: dom.window,
     document: dom.window.document,
@@ -822,6 +823,32 @@ for (const action of [
   });
 }
 
+test('therapist access confirms the saved setting and blocks changes after an uncertain save', async () => {
+  const writes = [];
+  const { view } = loadPage(() => response(200, { ok: true }), (path, method, options) => {
+    if (path === '/api/admin/therapists') return response(200, []);
+    if (path !== '/api/admin/therapist-access') return response(503);
+    if (method === 'GET') return response(200, { members_only: writes.length > 0 });
+    assert.equal(method, 'PATCH');
+    writes.push(JSON.parse(options.body));
+    return writes.length === 1 ? response(200, { members_only:true }) : response(503);
+  });
+  await openWriteRegressionTab(view, /^therapists$/i);
+  const select = await view.findByLabelText('Directory access');
+  await waitFor(() => assert.equal(select.value, 'false'));
+  assert.deepEqual([...select.options].map(o => o.textContent), ['All signed-in users','Active members only']);
+  fireEvent.change(select, { target: { value: 'true' } });
+  fireEvent.click(view.getByText('Save access'));
+  await view.findByText('Directory access saved.');
+  fireEvent.change(select, { target: { value: 'false' } });
+  fireEvent.click(view.getByText('Save access'));
+  await view.findByText(/Could not confirm directory access/);
+  assert.equal(select.disabled, true);
+  assert.deepEqual(writes, [{ members_only:true }, { members_only:false }]);
+  fireEvent.click(view.getByText('Reload'));
+  await waitFor(() => assert.equal(select.value, 'true'));
+});
+
 for (const failure of ['http', 'network']) {
   test('failed-write: therapist ' + failure + ' failure preserves draft', async () => {
     let attempts = 0;
@@ -830,6 +857,7 @@ for (const failure of ['http', 'network']) {
       () => response(200, { ok: true }),
       (path, method, options) => {
         if (method === 'GET') {
+          if (path === '/api/admin/therapist-access') return response(200, { members_only: false });
           return path === '/api/admin/therapists'
             ? response(200, [])
             : response(503);
@@ -1231,6 +1259,7 @@ for (const scenario of rowActionScenarios) {
       () => response(200, { ok: true }),
       (path, method, options) => {
         if (method === 'GET') {
+          if (path === '/api/admin/therapist-access') return response(200, { members_only: false });
           if (path === scenario.path) {
             reads += 1;
             return response(200, [scenario.item]);
