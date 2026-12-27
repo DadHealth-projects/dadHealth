@@ -41,7 +41,7 @@ function fixture() {
           if (name==='stripe_checkout_reservations') return { data:h.reservation };
           if (name==='subscription_entitlements') return { data:h.rows[0] };
           assert.equal(name,'user_profile');
-          return { data:{ manual_pro_grant:h.manual } };
+          return { data:{ manual_pro_grant:h.manual, stripe_customer_id:h.customer } };
         },
       };
     },
@@ -69,6 +69,24 @@ function fixture() {
   }
   return h;
 }
+
+test('management availability requires owned billing evidence and an actionable destination',async()=>{
+  const h=fixture();
+  assert.equal((await h.summary()).managementProvider,null);
+  h.rows=[{provider:'stripe',status:'past_due'}];
+  assert.equal((await h.summary()).canPurchase,false);
+  assert.equal((await h.summary()).managementProvider,null);
+  h.customer='fixture';
+  assert.equal((await h.summary()).managementProvider,'stripe');
+  assert.doesNotMatch(JSON.stringify(await h.summary()),/fixture/);
+  for(const provider of ['apple','google']){
+    h.rows=[{provider,status:'expired'}];
+    assert.equal((await h.summary()).managementProvider,provider);
+    assert.equal((await h.manage()).status,200);
+  }
+  h.rows=[];h.access=true;h.manual=true;
+  assert.equal((await h.summary()).managementProvider,null);
+});
 
 test('server verification is authoritative, including manual and sponsored access',async()=>{
   const h=fixture();

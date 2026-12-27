@@ -380,7 +380,7 @@ test('Apple selected management checks ownership; legacy Stripe management remai
  '@/lib/native-subscriptions/cancellation':{...cancellation,ownedSubscription:async(auth,id)=>{ownedCalls.push([auth.user.id,id]);return selected;}},
  '@/lib/native-subscriptions/auth':{authenticateNativeSubscriptionRequest:async()=>({user:{id:'owner'},admin})},
  '@/lib/native-subscriptions/config':{DAD_HEALTH_ANDROID_PACKAGE:'test'},'@/lib/native-subscriptions/route-response':{nativeSubscriptionErrorResponse:()=>({status:503})},
- '@/lib/native-subscriptions/store':{getSubscriptionSummary:async()=>({isPro:true,primaryProvider:'stripe'})},
+ '@/lib/native-subscriptions/store':{getSubscriptionSummary:async()=>({isPro:true,primaryProvider:'stripe',managementProvider:'stripe'})},
  '@/lib/site-url':{getSiteUrl:()=> 'https://www.dadhealth.co.uk'},'@/lib/stripe/server':{getStripe:()=>({billingPortal:{sessions:{create:async args=>{created.push(args);return {url:'https://billing.stripe.com/test'};}}}})}});
  const request={json:async()=>({subscriptionId:feedbackInput.subscriptionId})};assert.equal((await route.POST(request)).status,404);
  selected={provider:'apple'};assert.match((await route.POST(request)).body.url,/apps.apple.com/);
