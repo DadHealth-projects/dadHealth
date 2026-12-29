@@ -26,8 +26,10 @@ interface GoogleRtdnData {
 export async function POST(request: Request) {
   const admin = createAdminSupabaseClient();
   let claimId: string | null = null;
+  let stage = "identity";
   try {
     await verifyGoogleRtdnIdentity(request.headers.get("authorization"));
+    stage = "envelope";
     const envelope = (await request.json()) as GoogleRtdnEnvelope;
     const messageId = envelope.message?.messageId;
     const encoded = envelope.message?.data;
@@ -36,6 +38,7 @@ export async function POST(request: Request) {
     if (data.packageName !== DAD_HEALTH_ANDROID_PACKAGE) {
       return NextResponse.json({ error: "Invalid notification" }, { status: 400 });
     }
+    stage = "claim";
     claimId = await claimProviderEvent(
       admin,
       "google",
@@ -51,15 +54,23 @@ export async function POST(request: Request) {
     }
 
     const verificationStartedAt = new Date().toISOString();
+    stage = "play_lookup";
     const purchase = await verifyGooglePurchase(purchaseToken);
     const accountReference = purchase.externalAccountIdentifiers?.obfuscatedExternalAccountId;
+    stage = "entitlement_lookup";
     const existing = await findSubscriptionEntitlement(admin, "google", purchaseToken);
+    stage = "account_lookup";
     const userId = accountReference ? await findGoogleAccountOwner(admin, accountReference) : existing?.user_id;
+    stage = "privacy";
     if (await privacyOwnerRemoved(admin, userId ?? null, 'google', purchaseToken, accountReference ?? null)) {
       await completeProviderEvent(admin, claimId);
       return NextResponse.json({ ok: true });
     }
-    if (!userId || (existing && existing.user_id !== userId)) throw new Error("Google subscription owner not found");
+    if (!userId || (existing && existing.user_id !== userId)) {
+      stage = userId ? "owner_conflict" : accountReference ? "account_unmapped" : "account_reference_missing";
+      throw new Error("Google subscription owner not found");
+    }
+    stage = "plan";
     const entitlement = googleEntitlementInput(userId, purchaseToken, purchase);
     // RTDN publishTime orders messages, not the Google Play state we just
     // verified. Use the verification start time so delayed notifications
@@ -73,11 +84,14 @@ export async function POST(request: Request) {
         && Date.parse(paid.servicePeriodStart) === Date.parse(purchase.startTime)) {
       paid.initialPurchase = true;
     }
+    stage = "save";
     const saved = await upsertSubscriptionEntitlement(admin, entitlement);
     if (saved && purchase.acknowledgementState === "ACKNOWLEDGEMENT_STATE_PENDING"
       && googlePurchaseCompleted(purchase) && Date.parse(entitlement.currentPeriodEnd ?? "") > Date.now()) {
+      stage = "acknowledge";
       await acknowledgeGooglePurchase(purchaseToken, entitlement.productId!);
     }
+    stage = "complete";
     await completeProviderEvent(admin, claimId);
     return NextResponse.json({ ok: true });
   } catch (error) {
@@ -85,10 +99,24 @@ export async function POST(request: Request) {
       await completeProviderEvent(admin, claimId);
       return NextResponse.json({ ok: true });
     }
-    if (claimId) await failProviderEvent(admin, claimId, error instanceof Error ? error.name : "processing_failed");
+    // Google errors can include credentials and purchase tokens. Log only fixed labels and HTTP status.
+    const reasons = new Map([
+      ["Unexpected Google Play product", "product_mismatch"],
+      ["Unexpected Google Play base plan", "base_plan_mismatch"],
+      ["Google Play subscription is incomplete", "incomplete_purchase"],
+      ["Google Play purchase verification is not configured", "publisher_config"],
+      ["Google Play subscription products are not configured", "product_config"],
+      ["Google Play notifications are not configured", "notification_config"],
+      ["Subscription entitlement was not saved", "save_failed"],
+    ]);
+    const reason = error instanceof Error ? reasons.get(error.message) : undefined;
+    const status = (error as { response?: { status?: unknown } } | null)?.response?.status;
+    const httpStatus = typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599
+      ? status : undefined;
     console.error("[native-subscriptions/google-notification] Processing failed", {
-      code: error instanceof Error ? error.name : "unknown_error",
+      stage, reason: reason ?? "unclassified", httpStatus,
     });
+    if (claimId) await failProviderEvent(admin, claimId, error instanceof Error ? error.name : "processing_failed");
     return NextResponse.json({ error: "Notification processing failed" }, { status: 500 });
   }
 }
