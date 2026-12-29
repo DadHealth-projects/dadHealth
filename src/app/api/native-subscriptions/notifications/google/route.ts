@@ -113,8 +113,18 @@ export async function POST(request: Request) {
     const status = (error as { response?: { status?: unknown } } | null)?.response?.status;
     const httpStatus = typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599
       ? status : undefined;
+    const response = (error as { response?: { data?: {
+      error?: string | { status?: string; errors?: { reason?: string }[]; details?: { reason?: string }[] };
+    } } } | null)?.response?.data?.error;
+    const candidates = typeof response === "string" ? [response] :
+      [response?.errors?.[0]?.reason, response?.details?.[0]?.reason, response?.status];
+    const googleReason = candidates.find(value => value && [
+      "permissionDenied", "insufficientPermissions", "authError", "invalidCredentials",
+      "invalid_grant", "invalid_client", "invalid_token", "ACCESS_TOKEN_EXPIRED",
+      "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "SERVICE_DISABLED", "PERMISSION_DENIED", "UNAUTHENTICATED",
+    ].includes(value));
     console.error("[native-subscriptions/google-notification] Processing failed", {
-      stage, reason: reason ?? "unclassified", httpStatus,
+      stage, reason: reason ?? googleReason ?? "unclassified", httpStatus,
     });
     if (claimId) await failProviderEvent(admin, claimId, error instanceof Error ? error.name : "processing_failed");
     return NextResponse.json({ error: "Notification processing failed" }, { status: 500 });
